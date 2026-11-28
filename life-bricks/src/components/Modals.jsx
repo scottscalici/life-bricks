@@ -140,7 +140,18 @@ export function EnrichmentModal({
               <option value="">-- Select a Venue --</option>
               {venues.map(v => ( <option key={v.id} value={v.id}>{v.name}</option> ))}
             </select>
-            <button onClick={() => setIsAddingVenue(!isAddingVenue)} style={{ padding: '0 10px', backgroundColor: isAddingVenue ? '#95a5a6' : '#e67e22', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>
+            {/* Edit the selected place (name, map link, drive time); saving keeps its ID. */}
+            {draftEvent.location && !isAddingVenue && venues.some(v => v.id === draftEvent.location) && (
+              <button onClick={() => {
+                const v = venues.find(x => x.id === draftEvent.location);
+                setVenueForm({ id: v.id, name: v.name || '', mapsLink: v.mapsLink || '', defaultTravelMins: v.defaultTravelMins ?? '', editing: true });
+                setIsAddingVenue(true);
+              }} style={{ padding: '0 10px', backgroundColor: '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>✎ Edit</button>
+            )}
+            <button onClick={() => {
+              if (isAddingVenue) setVenueForm({ id: '', name: '', mapsLink: '', defaultTravelMins: '' });
+              setIsAddingVenue(!isAddingVenue);
+            }} style={{ padding: '0 10px', backgroundColor: isAddingVenue ? '#95a5a6' : '#e67e22', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>
               {isAddingVenue ? 'Cancel' : '+ New'}
             </button>
           </div>
@@ -182,12 +193,12 @@ export function EnrichmentModal({
 
           {isAddingVenue && (
             <div style={{ padding: '10px', backgroundColor: '#fdf3e7', borderRadius: '6px', border: '1px solid #f39c12', display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#d35400' }}>Create New Venue</div>
-              <input type="text" placeholder="Short ID (e.g. jv_field)" value={venueForm.id} onChange={e => setVenueForm({...venueForm, id: e.target.value})} style={{ padding: '6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid #ccc' }} />
+              <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#d35400' }}>{venueForm.editing ? `Edit Venue: ${venueForm.name}` : 'Create New Venue'}</div>
+              <input type="text" placeholder="Short ID (e.g. jv_field)" value={venueForm.id} readOnly={!!venueForm.editing} onChange={e => setVenueForm({...venueForm, id: e.target.value})} style={{ padding: '6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid #ccc' }} />
               <input type="text" placeholder="Display Name (e.g. JV Baseball Field)" value={venueForm.name} onChange={e => setVenueForm({...venueForm, name: e.target.value})} style={{ padding: '6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid #ccc' }} />
               <input type="text" placeholder="Google Maps Link or Coordinates" value={venueForm.mapsLink} onChange={e => setVenueForm({...venueForm, mapsLink: e.target.value})} style={{ padding: '6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid #ccc' }} />
               <input type="number" placeholder="Default Drive Time (mins)" value={venueForm.defaultTravelMins || ''} onChange={e => setVenueForm({...venueForm, defaultTravelMins: e.target.value})} style={{ padding: '6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid #ccc' }} />
-              <button onClick={handleSaveNewVenue} style={{ padding: '6px', backgroundColor: '#d35400', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginTop: '4px' }}>Save Venue</button>
+              <button onClick={handleSaveNewVenue} style={{ padding: '6px', backgroundColor: '#d35400', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', marginTop: '4px' }}>{venueForm.editing ? 'Save Changes' : 'Save Venue'}</button>
             </div>
           )}
 
