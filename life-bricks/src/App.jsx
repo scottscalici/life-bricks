@@ -11,6 +11,7 @@ function App() {
   const [schoolDay, setSchoolDay] = useState(null);   // A/B day, classes and meetings from Sitio de Español
   const [schoolError, setSchoolError] = useState('');
   const [calendarError, setCalendarError] = useState('');
+  const [savedDataError, setSavedDataError] = useState('');   // Firebase reads (places, custom bricks, Cozi details)
   // ?check=calendars lists every nearby calendar event and why it was shown or left out.
   const checkCalendars = new URLSearchParams(window.location.search).get('check') === 'calendars';
   const [calendarCheck, setCalendarCheck] = useState([]);
@@ -94,10 +95,11 @@ function App() {
 
   useEffect(() => {
     const fetchEverything = async () => {
+      const problems = [];
       try {
         const venueSnap = await getDocs(collection(db, "venues"));
         setVenues(venueSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      } catch (err) { console.error(err); }
+      } catch (err) { console.error(err); problems.push(`places: ${err.message}`); }
 
       try {
         const q = query(collection(db, "enrichments"), where("date", "==", currentDate));
@@ -108,13 +110,14 @@ function App() {
           enrichMap[data.coziRef] = data.subEvents || (data.specificEvent ? [data.specificEvent] : []);
         });
         setEnrichments(enrichMap);
-      } catch (err) { console.error(err); }
+      } catch (err) { console.error(err); problems.push(`event details: ${err.message}`); }
 
       try {
         const customQ = query(collection(db, "custom_bricks"), where("date", "==", currentDate));
         const customSnap = await getDocs(customQ);
         setCustomEvents(customSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      } catch (err) { console.error(err); }
+      } catch (err) { console.error(err); problems.push(`your bricks: ${err.message}`); }
+      setSavedDataError(problems.join(' · '));
 
     };
     fetchEverything();
@@ -439,6 +442,7 @@ allMainEvents.forEach((evt, i) => {
           )}
           {schoolError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load school schedule: {schoolError}</div>}
           {calendarError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load calendar: {calendarError}</div>}
+          {savedDataError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load saved data (Firebase): {savedDataError}</div>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button onClick={() => changeDate(-1)} style={{ padding: '8px 12px', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', backgroundColor: '#ecf0f1' }}>◀ Prev</button>
