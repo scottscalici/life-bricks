@@ -117,7 +117,7 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
              <WeatherBadge date={date} start={start} venueData={venueData} />
           )}
         </div>
-        <div style={{ fontWeight: 'bold', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
+        <div style={{ fontWeight: 'bold', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', wordBreak: 'break-word' }}>
           {isCozi ? `📅 ${label}` : label}
         </div>
         {notes && !isTransit && <div style={{ fontSize: '0.75rem', marginTop: '2px', opacity: 0.8, fontStyle: 'italic' }}>📝 {notes}</div>}

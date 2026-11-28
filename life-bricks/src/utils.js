@@ -173,8 +173,11 @@ function repeatsOn(rule, first, target) {
   return true;
 }
 
+// iCalendar text escapes commas, semicolons, backslashes and line breaks.
+const icsText = v => (v || '').replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+
 // The events in an iCalendar feed (Cozi, Google) that happen on `currentDate`
-// (YYYY-MM-DD): [{ id, label, start, end, isAllDay }]. Repeating events are
+// (YYYY-MM-DD): [{ id, label, start, end, isAllDay, location, people, description }]. Repeating events are
 // expanded; a single date that was moved or cancelled in a series (a separate
 // entry with RECURRENCE-ID) replaces that date's regular occurrence.
 export function eventsForDate(rawText, currentDate) {
@@ -191,7 +194,14 @@ export function eventsForDate(rawText, currentDate) {
     const recurrenceId = icsField(block, 'RECURRENCE-ID');
     return {
       uid: icsField(block, 'UID')?.value || '',
-      label: summary.value.replace(/\\,/g, ',').replace(/\;/g, ';'),
+      label: icsText(summary.value),
+      location: icsText(icsField(block, 'LOCATION')?.value),
+      description: icsText(icsField(block, 'DESCRIPTION')?.value).slice(0, 200),
+      // Guests (Google) / family members (Cozi): the CN= name, else the email before "@".
+      people: [...new Set(icsFields(block, 'ATTENDEE').map(f => {
+        const cn = f.params.match(/;CN="?([^";:]+)"?/i);
+        return cn ? cn[1].trim() : f.value.replace(/^mailto:/i, '').split('@')[0];
+      }).filter(Boolean))].join(', '),
       startStamp: toLocalStamp(dtStart.value),
       endStamp: dtEnd ? toLocalStamp(dtEnd.value) : null,
       rrule: icsField(block, 'RRULE')?.value || null,
@@ -226,7 +236,7 @@ export function eventsForDate(rawText, currentDate) {
       isMatch = hasTime ? targetNum >= first && targetNum <= last
         : (first === last ? targetNum === first : targetNum >= first && targetNum < last);
     }
-    if (isMatch) parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label: e.label, start, end, isAllDay: !hasTime });
+    if (isMatch) parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label: e.label, start, end, isAllDay: !hasTime, location: e.location, people: e.people, description: e.description });
   });
   return parsedEvents;
 }

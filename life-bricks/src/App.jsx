@@ -218,6 +218,9 @@ function App() {
     return h * 60 + m;
   };
 
+// Who's going and the event's notes, for calendar (Cozi/Google) bricks.
+const calendarNotes = evt => [evt.people && `👥 ${evt.people}`, evt.description].filter(Boolean).join(' · ');
+
 // THE NEW LOOK-AHEAD CHAINING ENGINE
 const allDayBlocks = [];
 const allMainEvents = [];
@@ -232,7 +235,7 @@ coziEvents.forEach(evt => {
     subs.forEach((sub, index) => allMainEvents.push({ ...sub, label: sub.title || evt.label, source: 'cozi', parentEvt: evt, originalId: `${evt.id}-${index}` }));
   } else {
     if (evt.isAllDay) {
-      allDayBlocks.push(<Brick key={evt.id} date={currentDate} start={evt.start} end={evt.end} label={evt.label} color={evt.color} isCozi={evt.isCozi} isAllDay={evt.isAllDay} onClick={() => openModal(evt)} />);
+      allDayBlocks.push(<Brick key={evt.id} date={currentDate} start={evt.start} end={evt.end} label={evt.label} color={evt.color} isCozi={evt.isCozi} isAllDay={evt.isAllDay} notes={calendarNotes(evt)} venueName={evt.location || null} mapsLink={evt.location || null} onClick={() => openModal(evt)} />);
     } else {
       allMainEvents.push({ ...evt, source: 'cozi', originalId: evt.id });
     }
@@ -377,7 +380,7 @@ allMainEvents.forEach((evt, i) => {
         if (item.blockType === 'custom') {
           timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.title} color="custom" isCozi={false} isAllDay={false} notes={item.notes} venueName={item.venueData ? item.venueData.name : null} mapsLink={item.venueData ? item.venueData.mapsLink : null} onClick={() => { setCustomDraft(item); setIsCustomModalOpen(true); }} layout={layoutProps} />);
         } else if (item.blockType === 'cozi') {
-          timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={item.isCozi} isAllDay={item.isAllDay} onClick={() => openModal(item)} layout={layoutProps} />);
+          timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={item.isCozi} isAllDay={item.isAllDay} notes={calendarNotes(item)} venueName={item.location || null} mapsLink={item.location || null} onClick={() => openModal(item)} layout={layoutProps} />);
         } else if (item.blockType === 'transit') {
           const clickHandler = item.source === 'custom' ? () => { setCustomDraft(item.parentEvt); setIsCustomModalOpen(true); } : () => openModal(item.parentEvt, item.subEvt);
           timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} type="transit" onClick={clickHandler} layout={layoutProps} />);
