@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react'
-import { collection, getDocs, doc, setDoc, query, where, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, getDocs, getDocsFromServer, doc, setDoc, query, where, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
+
+// Firebase calls wait forever when the phone can't reach Firebase; give up after
+// 15 seconds with a message instead of a button that silently does nothing.
+const withTimeout = (promise, what) => Promise.race([promise, new Promise((_, reject) =>
+  setTimeout(() => reject(new Error(`couldn't reach Firebase while ${what} (no answer in 15s)`)), 15000))]);
 import { db } from './firebase'
 import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchGoogle, fetchSchoolDay, format12Hour, eventsForDate, matchVenue } from './utils'
 import Brick from './components/Brick'
@@ -97,7 +102,7 @@ function App() {
     const fetchEverything = async () => {
       const problems = [];
       try {
-        const venueSnap = await getDocs(collection(db, "venues"));
+        const venueSnap = await withTimeout(getDocsFromServer(collection(db, "venues")), "loading places");
         setVenues(venueSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
       } catch (err) { console.error(err); problems.push(`places: ${err.message}`); }
 
@@ -207,7 +212,7 @@ function App() {
     const cleanId = venueForm.id.toLowerCase().replace(/[^a-z0-9]/g, '_');
     const defaultMins = Number(venueForm.defaultTravelMins) || 0; 
     try {
-      await setDoc(doc(db, "venues", cleanId), { name: venueForm.name, mapsLink: venueForm.mapsLink, defaultTravelMins: defaultMins });
+      await withTimeout(setDoc(doc(db, "venues", cleanId), { name: venueForm.name, mapsLink: venueForm.mapsLink, defaultTravelMins: defaultMins }), "saving the place");
       setVenues(prevVenues => {
         const venueExists = prevVenues.some(v => v.id === cleanId);
         if (venueExists) { return prevVenues.map(v => v.id === cleanId ? { id: cleanId, name: venueForm.name, mapsLink: venueForm.mapsLink, defaultTravelMins: defaultMins } : v); } 
