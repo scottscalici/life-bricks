@@ -31,19 +31,40 @@ function sameKey(given, expected) {
 // webcal:// is how calendar apps hand out these links; it's plain https underneath.
 const feedUrls = value => String(value || '').split(/[\s,]+/).filter(Boolean).map(u => u.replace(/^webcal:/i, 'https:'));
 
+// A name for a feed link that's safe to show: Google links contain the
+// calendar's id (often an email address) before the private part.
+function feedLabel(url, i) {
+  const m = url.match(/\/calendar\/ical\/([^/]+)\//);
+  return m ? `calendar ${i + 1} (${decodeURIComponent(m[1])})` : `calendar ${i + 1}`;
+}
+
 // Fetches the iCalendar feed(s) in the secret `varName`. 404 = not set up.
+// Each link loads on its own: a broken one is reported in the X-Feed-Problems
+// header (JSON list) instead of hiding the calendars that work.
 async function handleFeed(request, env, varName, name) {
   if (!env.DASHBOARD_KEY) return text('Life Bricks passphrase is not set up yet.', 500);
   if (!sameKey(request.headers.get('x-dashboard-key') || '', env.DASHBOARD_KEY)) return text('Wrong passphrase', 401);
   const urls = feedUrls(env[varName]);
   if (!urls.length) return text(`${name} is not set up on this site yet (add the ${varName} secret).`, 404);
-  const feeds = await Promise.all(urls.map(async url => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${name} feed failed (${res.status})`);
-    return res.text();
-  })).catch(e => e);
-  if (feeds instanceof Error) return text(feeds.message, 502);
-  return text(feeds.join('\r\n'), 200, 'text/calendar; charset=utf-8');
+  const results = await Promise.all(urls.map(async (url, i) => {
+    const label = urls.length > 1 ? feedLabel(url, i) : 'feed';
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return { problem: `${label} failed (${res.status}) - check its link` };
+      const body = await res.text();
+      if (!body.includes('BEGIN:VCALENDAR')) return { problem: `${label} didn't return a calendar - check its link` };
+      return { body };
+    } catch (e) {
+      return { problem: `${label}: ${e.message}` };
+    }
+  }));
+  const feeds = results.filter(r => r.body).map(r => r.body);
+  const problems = results.filter(r => r.problem).map(r => r.problem);
+  if (!feeds.length) return text(`${name} ${problems.join('; ')}`, 502);
+  return new Response(feeds.join('\r\n'), { status: 200, headers: {
+    'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Feed-Problems': encodeURIComponent(JSON.stringify(problems))
+  } });
 }
 
 async function handleSchool(request, env) {

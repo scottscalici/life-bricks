@@ -59,6 +59,10 @@ function App() {
           const text = await res.text();
           if (res.status === 404 && name === 'Google Calendar') return [];   // not set up: optional
           if (!res.ok) { problems.push(`${name}: ${text.trim() || res.status}`); return []; }
+          // Some of several calendar links failed while others worked.
+          try {
+            JSON.parse(decodeURIComponent(res.headers.get('X-Feed-Problems') || '%5B%5D')).forEach(p => problems.push(`${name} ${p}`));
+          } catch { /* ignore a malformed header */ }
           return eventsForDate(text, currentDate);
         } catch (err) {
           console.error(err);
