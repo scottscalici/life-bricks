@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { collection, getDocs, doc, setDoc, query, where, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { db } from './firebase'
-import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchGoogle, fetchSchoolDay, format12Hour, eventsForDate } from './utils'
+import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchGoogle, fetchSchoolDay, format12Hour, eventsForDate, matchVenue } from './utils'
 import Brick from './components/Brick'
 import { CustomBrickModal, EnrichmentModal } from './components/Modals'
 
@@ -246,10 +246,13 @@ coziEvents.forEach(evt => {
     // THE FIX: Properly map the title so it doesn't render blank!
     subs.forEach((sub, index) => allMainEvents.push({ ...sub, label: sub.title || evt.label, source: 'cozi', parentEvt: evt, originalId: `${evt.id}-${index}` }));
   } else {
+    // A calendar location that names a saved place gets its precise map link,
+    // weather and drive time (see matchVenue).
+    const place = matchVenue(evt.location, venues);
     if (evt.isAllDay) {
-      allDayBlocks.push(<Brick key={evt.id} date={currentDate} start={evt.start} end={evt.end} label={evt.label} color={evt.color} isCozi={evt.isCozi} isAllDay={evt.isAllDay} notes={calendarNotes(evt)} venueName={evt.location || null} mapsLink={evt.location || null} onClick={() => openModal(evt)} />);
+      allDayBlocks.push(<Brick key={evt.id} date={currentDate} start={evt.start} end={evt.end} label={evt.label} color={evt.color} isCozi={evt.isCozi} isAllDay={evt.isAllDay} notes={calendarNotes(evt)} venueName={place ? place.name : (evt.location || null)} mapsLink={place ? place.mapsLink : (evt.location || null)} onClick={() => openModal(evt)} />);
     } else {
-      allMainEvents.push({ ...evt, source: 'cozi', originalId: evt.id });
+      allMainEvents.push({ ...evt, source: 'cozi', originalId: evt.id, place });
     }
   }
 });
@@ -261,13 +264,15 @@ allMainEvents.sort((a, b) => timeToMins(a.start) - timeToMins(b.start));
 const groupedItems = [];
 
 allMainEvents.forEach((evt, i) => {
-  if (evt.source === 'cozi' && !evt.parentEvt) {
-     groupedItems.push({ groupStart: evt.start, groupEnd: evt.end, blocks: [{ ...evt, blockType: 'cozi', originalId: evt.originalId }] });
+  const isCalendarEvent = evt.source === 'cozi' && !evt.parentEvt;
+  if (isCalendarEvent && !(Number(evt.place?.defaultTravelMins) > 0)) {
+     groupedItems.push({ groupStart: evt.start, groupEnd: evt.end, blocks: [{ ...evt, blockType: 'cozi', originalId: evt.originalId, venueData: evt.place || null }] });
      return;
   }
 
-  const venueData = venues.find(v => v.id === evt.location);
-  const travelMins = Number(evt.travelTime) || 0;
+  // Calendar events use the matched place's saved drive time.
+  const venueData = isCalendarEvent ? evt.place : venues.find(v => v.id === evt.location);
+  const travelMins = isCalendarEvent ? Number(evt.place.defaultTravelMins) : (Number(evt.travelTime) || 0);
   const bufferMins = Number(evt.arrivalBuffer) || 0;
   const leeway = travelMins > 0 ? 5 : 0;
   const totalPrepMins = travelMins + bufferMins + leeway;
@@ -288,12 +293,12 @@ allMainEvents.forEach((evt, i) => {
     if (isChainedFromPrev) {
        blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Drive to ${venueData ? venueData.name : 'next'} (${travelMins}m)`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
     } else {
-       blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Leave by ${transitStart}`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
+       blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Leave by ${format12Hour(transitStart)}${venueData ? ` → ${venueData.name}` : ''}${travelMins ? ` (${travelMins}m)` : ''}`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
     }
   }
 
   // 2. Main Event Block
-  blocks.push({ ...evt, blockType: evt.source === 'custom' ? 'custom' : 'main-sub', venueData });
+  blocks.push({ ...evt, blockType: isCalendarEvent ? 'cozi' : (evt.source === 'custom' ? 'custom' : 'main-sub'), venueData });
 
   // 3. Gap Link OR Return Trip
   let blockEndStr = evt.end;
@@ -317,7 +322,7 @@ allMainEvents.forEach((evt, i) => {
       blockEndStr = nextTransitStart;
     }
   } else if (returnTotalMins > 0) {
-    const returnLabel = evt.hasReturnErrand ? `🛑 ${evt.errandTitle || 'Errand'} + 🏠 Return (~${returnEnd})` : `🏠 Return (~${returnEnd})`;
+    const returnLabel = evt.hasReturnErrand ? `🛑 ${evt.errandTitle || 'Errand'} + 🏠 Home ~${format12Hour(returnEnd)}` : `🏠 Home ~${format12Hour(returnEnd)}`;
     blocks.push({ id: `${evt.id || evt.originalId}-ret`, source: evt.source, blockType: 'transit', start: evt.end, end: returnEnd, label: returnLabel, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
     blockEndStr = returnEnd;
   }
@@ -398,7 +403,7 @@ allMainEvents.forEach((evt, i) => {
         if (item.blockType === 'custom') {
           timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.title} color="custom" isCozi={false} isAllDay={false} notes={item.notes} venueName={item.venueData ? item.venueData.name : null} mapsLink={item.venueData ? item.venueData.mapsLink : null} onClick={() => { setCustomDraft(item); setIsCustomModalOpen(true); }} layout={layoutProps} />);
         } else if (item.blockType === 'cozi') {
-          timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={item.isCozi} isAllDay={item.isAllDay} notes={calendarNotes(item)} venueName={item.location || null} mapsLink={item.location || null} onClick={() => openModal(item)} layout={layoutProps} />);
+          timelineBlocks.push(<Brick key={item.originalId} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={item.isCozi} isAllDay={item.isAllDay} notes={calendarNotes(item)} venueName={item.venueData ? item.venueData.name : (item.location || null)} mapsLink={item.venueData ? item.venueData.mapsLink : (item.location || null)} venueData={item.venueData || null} onClick={() => openModal(item)} layout={layoutProps} />);
         } else if (item.blockType === 'transit') {
           const clickHandler = item.source === 'custom' ? () => { setCustomDraft(item.parentEvt); setIsCustomModalOpen(true); } : () => openModal(item.parentEvt, item.subEvt);
           timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} type="transit" onClick={clickHandler} layout={layoutProps} />);

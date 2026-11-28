@@ -101,6 +101,26 @@ function toLocalStamp(stamp) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+// ---------- Saved places for calendar events ----------
+
+// Words too common to tell places apart ("Dakota High School" vs "Dakota Gym").
+const PLACE_STOPWORDS = new Set(['the', 'a', 'an', 'of', 'at', 'and', 'high', 'school', 'jr', 'junior', 'middle', 'elementary', 'center', 'centre']);
+const placeWords = text => (text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !PLACE_STOPWORDS.has(w));
+
+// The saved place (venue) a calendar event's location refers to: every main word
+// of the place's name must appear in the location, e.g. "Dakota Gym" matches
+// "Dakota High School (Main Gym)". The place with the most matching words wins.
+export function matchVenue(location, venues) {
+  const where = new Set(placeWords(location));
+  if (!where.size) return null;
+  let best = null, bestScore = 0;
+  (venues || []).forEach(v => {
+    const words = placeWords(v.name);
+    if (words.length && words.every(w => where.has(w)) && words.length > bestScore) { best = v; bestScore = words.length; }
+  });
+  return best;
+}
+
 // ---------- iCalendar (Cozi, Google) ----------
 
 const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
