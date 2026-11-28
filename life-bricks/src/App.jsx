@@ -11,6 +11,9 @@ function App() {
   const [schoolDay, setSchoolDay] = useState(null);   // A/B day, classes and meetings from Sitio de Español
   const [schoolError, setSchoolError] = useState('');
   const [calendarError, setCalendarError] = useState('');
+  // ?check=calendars lists every nearby calendar event and why it was shown or left out.
+  const checkCalendars = new URLSearchParams(window.location.search).get('check') === 'calendars';
+  const [calendarCheck, setCalendarCheck] = useState([]);
   const [customEvents, setCustomEvents] = useState([]);
   const [enrichments, setEnrichments] = useState({});
   const [selectedCozi, setSelectedCozi] = useState(null);
@@ -53,6 +56,7 @@ function App() {
       // Calendars: Cozi, plus Google Calendar if its feed is set up (worker.js).
       // Problems are shown in the header instead of failing silently.
       const problems = [];
+      const checks = [];
       const loadFeed = async (fetcher, name) => {
         try {
           const res = await fetcher();
@@ -63,7 +67,10 @@ function App() {
           try {
             JSON.parse(decodeURIComponent(res.headers.get('X-Feed-Problems') || '%5B%5D')).forEach(p => problems.push(`${name} ${p}`));
           } catch { /* ignore a malformed header */ }
-          return eventsForDate(text, currentDate);
+          const explain = checkCalendars ? [] : null;
+          const found = eventsForDate(text, currentDate, explain);
+          if (explain) checks.push({ name, total: explain.total || 0, rows: explain });
+          return found;
         } catch (err) {
           console.error(err);
           problems.push(`${name}: ${err.message}`);
@@ -79,6 +86,7 @@ function App() {
         ...google.filter(ev => !seen.has(`${ev.label}|${ev.start}`)).map(ev => ({ ...ev, color: 'teal', isCozi: true }))
       ]);
       setCalendarError(problems.join(' · '));
+      setCalendarCheck(checks);
     };
     loadCalendars();
     return () => { current = false; };
@@ -433,6 +441,23 @@ allMainEvents.forEach((evt, i) => {
           <button onClick={() => changeDate(1)} style={{ padding: '8px 12px', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', backgroundColor: '#ecf0f1' }}>Next ▶</button>
         </div>
       </div>
+
+      {checkCalendars && (
+        <div style={{ background: 'white', borderRadius: '8px', padding: '12px', marginBottom: '20px', fontSize: '0.8rem' }}>
+          <h4 style={{ margin: '0 0 8px' }}>Calendar check for {currentDate}</h4>
+          {calendarCheck.length === 0 && <div>Loading…</div>}
+          {calendarCheck.map(c => (
+            <div key={c.name} style={{ marginBottom: '12px' }}>
+              <b>{c.name}</b>: {c.total} events in the feed; {c.rows.length} on or near this day
+              {c.rows.map((r, i) => (
+                <div key={i} style={{ borderTop: '1px solid #eee', padding: '4px 0', color: r.shown ? '#27ae60' : '#c0392b' }}>
+                  {r.shown ? '✅' : '⛔'} <b>{r.label}</b> · {r.when}{r.rule ? ` · ${r.rule}` : ''} · {r.reason}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
 
       {allDayBlocks.length > 0 && (
         <div style={{ padding: '15px', backgroundColor: '#e2e8f0', borderRadius: '8px', marginBottom: '20px' }}>

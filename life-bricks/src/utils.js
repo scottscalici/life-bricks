@@ -180,7 +180,9 @@ const icsText = v => (v || '').replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1'
 // (YYYY-MM-DD): [{ id, label, start, end, isAllDay, location, people, description }]. Repeating events are
 // expanded; a single date that was moved or cancelled in a series (a separate
 // entry with RECURRENCE-ID) replaces that date's regular occurrence.
-export function eventsForDate(rawText, currentDate) {
+// With `explain` (an array), also records why each nearby event was shown or
+// left out, for the ?check=calendars view.
+export function eventsForDate(rawText, currentDate, explain = null) {
   if (!rawText || !rawText.includes("BEGIN:VCALENDAR")) return [];
   const cleanText = rawText.replace(/\r?\n[ \t]/g, '');
   const target = toDate(currentDate.replace(/-/g, ''));
@@ -215,26 +217,39 @@ export function eventsForDate(rawText, currentDate) {
   const changed = new Set(events.filter(e => e.recurrenceDate).map(e => `${e.uid}|${e.recurrenceDate}`));
 
   const parsedEvents = [];
+  if (explain) explain.total = events.length;
   events.forEach(e => {
-    if (e.cancelled) return;
+    if (e.cancelled) {
+      if (explain) explain.push({ label: e.label, when: e.startStamp, rule: e.recurrenceDate ? `changed copy of ${e.recurrenceDate}` : (e.rrule || ''), shown: false, reason: 'cancelled' });
+      return;
+    }
     const startDate = stampDate(e.startStamp);
     const hasTime = /T\d{4}/.test(e.startStamp);
     const time = stamp => stamp && /T(\d{2})(\d{2})/.test(stamp) ? stamp.replace(/^.*T(\d{2})(\d{2}).*$/, '$1:$2') : null;
     const start = hasTime ? time(e.startStamp) : null;
     const end = hasTime ? (time(e.endStamp) || addMinutes(start, 60)) : null;
 
-    let isMatch;
+    let isMatch, reason = '';
     if (e.rrule && !e.recurrenceDate) {
       const todayStamp = currentDate.replace(/-/g, '');
-      isMatch = repeatsOn(e.rrule, toDate(startDate), target)
-        && !e.exdates.has(todayStamp)
-        && !changed.has(`${e.uid}|${todayStamp}`);
+      const repeats = repeatsOn(e.rrule, toDate(startDate), target);
+      isMatch = repeats && !e.exdates.has(todayStamp) && !changed.has(`${e.uid}|${todayStamp}`);
+      reason = !repeats ? 'repeat rule does not land on this day'
+        : e.exdates.has(todayStamp) ? 'this date is skipped (EXDATE)'
+        : changed.has(`${e.uid}|${todayStamp}`) ? 'replaced by a changed copy for this date' : '';
+      if (explain && dayNumber(toDate(startDate)) <= targetNum) {
+        explain.push({ label: e.label, when: e.startStamp, rule: e.rrule, shown: isMatch, reason: isMatch ? 'shown' : reason });
+      }
     } else {
       // One-time event (or one changed date of a series), possibly spanning days.
       const first = dayNumber(toDate(startDate));
       const last = e.endStamp ? dayNumber(toDate(stampDate(e.endStamp))) : first;
       isMatch = hasTime ? targetNum >= first && targetNum <= last
         : (first === last ? targetNum === first : targetNum >= first && targetNum < last);
+      if (explain && Math.abs(first - targetNum) <= 7) {
+        explain.push({ label: e.label, when: e.startStamp, rule: e.recurrenceDate ? `changed copy of ${e.recurrenceDate}` : '', shown: isMatch,
+          reason: isMatch ? 'shown' : (e.cancelled ? 'cancelled' : 'on a different day') });
+      }
     }
     if (isMatch) parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label: e.label, start, end, isAllDay: !hasTime, location: e.location, people: e.people, description: e.description });
   });
