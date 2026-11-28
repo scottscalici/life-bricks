@@ -101,87 +101,132 @@ function toLocalStamp(stamp) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+// ---------- iCalendar (Cozi, Google) ----------
+
+const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const DAY_MS = 86400000;
+const stampDate = stamp => stamp.slice(0, 8);                          // "20261201T..." -> "20261201"
+const toDate = ymd => new Date(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8), 12);
+const dayNumber = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+
+// One field of a VEVENT block: { params, value } or null.
+function icsField(block, name) {
+  const m = block.match(new RegExp(`(?:^|\n)${name}((?:;[^:\r\n]*)?):([^\r\n]*)`));
+  return m ? { params: m[1], value: m[2].trim() } : null;
+}
+function icsFields(block, name) {
+  return [...block.matchAll(new RegExp(`(?:^|\n)${name}((?:;[^:\r\n]*)?):([^\r\n]*)`, 'g'))].map(m => ({ params: m[1], value: m[2].trim() }));
+}
+
+// Does a repeating event (its RRULE) have an occurrence on `target` (a Date)?
+// Handles DAILY/WEEKLY/MONTHLY/YEARLY with INTERVAL, UNTIL, COUNT, BYDAY
+// (including "2MO" = 2nd Monday, "-1FR" = last Friday) and BYMONTHDAY.
+function repeatsOn(rule, first, target) {
+  const parts = Object.fromEntries(rule.split(';').map(p => p.split('=')));
+  const freq = parts.FREQ;
+  const interval = Math.max(1, parseInt(parts.INTERVAL || '1', 10));
+  const count = parts.COUNT ? parseInt(parts.COUNT, 10) : null;
+  const until = parts.UNTIL ? stampDate(toLocalStamp(parts.UNTIL)) : null;
+  const bydays = (parts.BYDAY || '').split(',').filter(Boolean).map(code => {
+    const m = code.match(/^([+-]?\d+)?([A-Z]{2})$/);
+    return m ? { nth: m[1] ? parseInt(m[1], 10) : null, dow: DAY_CODES.indexOf(m[2]) } : null;
+  }).filter(Boolean);
+  const monthDays = (parts.BYMONTHDAY || '').split(',').filter(Boolean).map(Number);
+  if (until && dayNumber(target) > dayNumber(toDate(until))) return false;
+
+  const firstDay = dayNumber(first);
+  const weekStart = n => n - ((new Date(n * DAY_MS).getUTCDay() + 6) % 7);   // weeks start Monday
+  const nthWeekdayMatches = (d, nth) => {
+    if (nth > 0) return Math.ceil(d.getDate() / 7) === nth;
+    const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    return Math.ceil((daysInMonth - d.getDate() + 1) / 7) === -nth;
+  };
+  const isOccurrence = d => {
+    const n = dayNumber(d);
+    if (n < firstDay) return false;
+    const months = (d.getFullYear() - first.getFullYear()) * 12 + d.getMonth() - first.getMonth();
+    if (freq === 'DAILY') return (n - firstDay) % interval === 0 && (!bydays.length || bydays.some(b => b.dow === d.getDay()));
+    if (freq === 'WEEKLY') {
+      if (((weekStart(n) - weekStart(firstDay)) / 7) % interval !== 0) return false;
+      return bydays.length ? bydays.some(b => b.dow === d.getDay()) : d.getDay() === first.getDay();
+    }
+    if (freq === 'MONTHLY') {
+      if (months % interval !== 0) return false;
+      if (bydays.length) return bydays.some(b => b.dow === d.getDay() && (b.nth === null || nthWeekdayMatches(d, b.nth)));
+      if (monthDays.length) return monthDays.includes(d.getDate());
+      return d.getDate() === first.getDate();
+    }
+    if (freq === 'YEARLY') {
+      if ((d.getFullYear() - first.getFullYear()) % interval !== 0 || d.getMonth() !== first.getMonth()) return false;
+      return monthDays.length ? monthDays.includes(d.getDate()) : d.getDate() === first.getDate();
+    }
+    return false;
+  };
+  if (!isOccurrence(target)) return false;
+  if (count === null) return true;
+  // COUNT: is `target` within the first `count` occurrences? (Checks at most ~10 years of days.)
+  let seen = 0;
+  for (let n = firstDay; n <= dayNumber(target) && n - firstDay < 3700; n++) {
+    if (isOccurrence(new Date(n * DAY_MS + DAY_MS / 2))) seen++;
+    if (seen > count) return false;
+  }
+  return true;
+}
+
 // The events in an iCalendar feed (Cozi, Google) that happen on `currentDate`
-// (YYYY-MM-DD), including simple repeating ones: [{ id, label, start, end, isAllDay }].
+// (YYYY-MM-DD): [{ id, label, start, end, isAllDay }]. Repeating events are
+// expanded; a single date that was moved or cancelled in a series (a separate
+// entry with RECURRENCE-ID) replaces that date's regular occurrence.
 export function eventsForDate(rawText, currentDate) {
   if (!rawText || !rawText.includes("BEGIN:VCALENDAR")) return [];
   const cleanText = rawText.replace(/\r?\n[ \t]/g, '');
-  const dateMatch = currentDate.replace(/-/g, ''); 
-  const targetDateNum = parseInt(dateMatch);
-  const targetDateObj = new Date(currentDate + "T12:00:00"); 
-  const daysOfWeek = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-  const targetDayStr = daysOfWeek[targetDateObj.getDay()];
+  const target = toDate(currentDate.replace(/-/g, ''));
+  const targetNum = dayNumber(target);
 
-  const vevents = cleanText.split("BEGIN:VEVENT");
+  const events = cleanText.split("BEGIN:VEVENT").slice(1).map(block => block.split("END:VEVENT")[0]).map(block => {
+    const summary = icsField(block, 'SUMMARY');
+    const dtStart = icsField(block, 'DTSTART');
+    if (!summary || !dtStart) return null;
+    const dtEnd = icsField(block, 'DTEND');
+    const recurrenceId = icsField(block, 'RECURRENCE-ID');
+    return {
+      uid: icsField(block, 'UID')?.value || '',
+      label: summary.value.replace(/\\,/g, ',').replace(/\;/g, ';'),
+      startStamp: toLocalStamp(dtStart.value),
+      endStamp: dtEnd ? toLocalStamp(dtEnd.value) : null,
+      rrule: icsField(block, 'RRULE')?.value || null,
+      cancelled: (icsField(block, 'STATUS')?.value || '').toUpperCase() === 'CANCELLED',
+      recurrenceDate: recurrenceId ? stampDate(toLocalStamp(recurrenceId.value)) : null,
+      exdates: new Set(icsFields(block, 'EXDATE').flatMap(f => f.value.split(',')).map(v => stampDate(toLocalStamp(v.trim()))))
+    };
+  }).filter(Boolean);
+
+  // "uid|date" for every single-date change to a repeating series.
+  const changed = new Set(events.filter(e => e.recurrenceDate).map(e => `${e.uid}|${e.recurrenceDate}`));
+
   const parsedEvents = [];
+  events.forEach(e => {
+    if (e.cancelled) return;
+    const startDate = stampDate(e.startStamp);
+    const hasTime = /T\d{4}/.test(e.startStamp);
+    const time = stamp => stamp && /T(\d{2})(\d{2})/.test(stamp) ? stamp.replace(/^.*T(\d{2})(\d{2}).*$/, '$1:$2') : null;
+    const start = hasTime ? time(e.startStamp) : null;
+    const end = hasTime ? (time(e.endStamp) || addMinutes(start, 60)) : null;
 
-  vevents.forEach(block => {
-    const titleMatch = block.match(/SUMMARY(?:;[^:]*)?:([^\r\n]*)/);
-    if (!titleMatch) return;
-    const label = titleMatch[1].trim();
-    const dtStartMatch = block.match(/DTSTART(?:;[^:]*)?:([^\r\n]*)/);
-    const dtEndMatch = block.match(/DTEND(?:;[^:]*)?:([^\r\n]*)/);
-    if (!dtStartMatch) return;
-
-    const startString = toLocalStamp(dtStartMatch[1]);
-    const endString = dtEndMatch ? toLocalStamp(dtEndMatch[1]) : startString;
-    const startDateNum = parseInt(startString.substring(0, 8));
-    const endDateNum = parseInt(endString.substring(0, 8));
-    const timeRegex = /T(\d{2})(\d{2})/;
-    let hasTime = false, start = null, end = null;
-    const startTimeMatch = startString.match(timeRegex);
-    
-    if (startTimeMatch) {
-      hasTime = true;
-      start = `${startTimeMatch[1]}:${startTimeMatch[2]}`;
-      const endTimeMatch = endString.match(timeRegex);
-      if (endTimeMatch) { end = `${endTimeMatch[1]}:${endTimeMatch[2]}`; } else { end = addMinutes(start, 60); }
-    }
-
-    let isMatch = false;
-    if (hasTime) {
-      if (targetDateNum >= startDateNum && targetDateNum <= endDateNum) isMatch = true;
+    let isMatch;
+    if (e.rrule && !e.recurrenceDate) {
+      const todayStamp = currentDate.replace(/-/g, '');
+      isMatch = repeatsOn(e.rrule, toDate(startDate), target)
+        && !e.exdates.has(todayStamp)
+        && !changed.has(`${e.uid}|${todayStamp}`);
     } else {
-      if (startDateNum === endDateNum && targetDateNum === startDateNum) isMatch = true;
-      else if (targetDateNum >= startDateNum && targetDateNum < endDateNum) isMatch = true;
+      // One-time event (or one changed date of a series), possibly spanning days.
+      const first = dayNumber(toDate(startDate));
+      const last = e.endStamp ? dayNumber(toDate(stampDate(e.endStamp))) : first;
+      isMatch = hasTime ? targetNum >= first && targetNum <= last
+        : (first === last ? targetNum === first : targetNum >= first && targetNum < last);
     }
-
-    const rruleMatch = block.match(/RRULE(?:;[^:]*)?:([^\r\n]*)/);
-    if (rruleMatch && !isMatch && targetDateNum >= startDateNum) {
-      const rrule = rruleMatch[1];
-      const freqMatch = rrule.match(/FREQ=([^;]+)/);
-      const untilMatch = rrule.match(/UNTIL=(\d{8})/);
-      const bydayMatch = rrule.match(/BYDAY=([^;]+)/);
-      const freq = freqMatch ? freqMatch[1] : null;
-      const until = untilMatch ? parseInt(untilMatch[1]) : 99999999;
-      const bydays = bydayMatch ? bydayMatch[1].split(',') : [];
-
-      if (targetDateNum <= until) {
-        if (freq === 'DAILY') { isMatch = true; } 
-        else if (freq === 'WEEKLY') {
-          if (bydays.length === 0) {
-              const startObj = new Date(startDateNum.toString().replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3T12:00:00'));
-              if (startObj.getDay() === targetDateObj.getDay()) isMatch = true;
-          } else if (bydays.some(day => day.includes(targetDayStr))) { isMatch = true; }
-        } else if (freq === 'MONTHLY') {
-            const startDayMatch = startDateNum.toString().substring(6, 8);
-            const targetDayMatch = targetDateNum.toString().substring(6, 8);
-            if (startDayMatch === targetDayMatch) isMatch = true;
-            if (bydays.length > 0 && bydays.some(day => day.includes(targetDayStr))) isMatch = true;
-        } else if (freq === 'YEARLY') {
-            const startMonthDay = startDateNum.toString().substring(4, 8);
-            const targetMonthDay = targetDateNum.toString().substring(4, 8);
-            if (startMonthDay === targetMonthDay) isMatch = true;
-        }
-      }
-    }
-
-    const exdateLines = block.match(/EXDATE[^\r\n]*/g);
-    if (exdateLines) {
-      exdateLines.forEach(line => { if (line.includes(targetDateNum.toString())) isMatch = false; });
-    }
-
-    if (isMatch) { parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label, start, end, isAllDay: !hasTime }); }
+    if (isMatch) parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label: e.label, start, end, isAllDay: !hasTime });
   });
   return parsedEvents;
 }
