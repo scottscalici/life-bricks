@@ -4,6 +4,7 @@
 //   config/academic_year_YYYY_YYYY  { map: [{ fecha, ciclo, dia, status, note }] }
 //   config/class_schedule           { blocks: [{ section: "1B", start, end }] }
 //   schedule_overrides/{date}       { blocks: [...] }  one-day bell schedule changes
+//                                   (optional: skipped if Firebase won't share it)
 //   bookings (where date == ...)    meetings from the spanish-school scheduler
 // Classes are the sections whose trailing letter matches the day's cycle.
 
@@ -32,9 +33,11 @@ function withKey(url, env) {
   return env.SENORPLUS_API_KEY ? `${url}${url.includes('?') ? '&' : '?'}key=${env.SENORPLUS_API_KEY}` : url;
 }
 
-async function getDoc(path, env) {
+// `optional` reads give up quietly when Firebase denies access (403), e.g.
+// schedule_overrides, which Sitio de Español's rules don't make public.
+async function getDoc(path, env, { optional = false } = {}) {
   const res = await fetch(withKey(`${BASE}/${path}`, env));
-  if (res.status === 404) return null;
+  if (res.status === 404 || (optional && res.status === 403)) return null;
   if (!res.ok) throw new Error(`Firestore ${path} (${res.status})`);
   return fields((await res.json()).fields);
 }
@@ -65,7 +68,7 @@ export async function schoolDay(date, env) {
   const [year, schedule, override, bookings] = await Promise.all([
     getDoc(`config/${academicYearDoc(date)}`, env),
     getDoc('config/class_schedule', env),
-    getDoc(`schedule_overrides/${date}`, env),
+    getDoc(`schedule_overrides/${date}`, env, { optional: true }),
     bookingsOn(date, env)
   ]);
   const day = (year?.map || []).find(d => d.fecha === date) || null;
