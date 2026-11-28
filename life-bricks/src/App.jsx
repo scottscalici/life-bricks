@@ -317,18 +317,17 @@ allMainEvents.forEach((evt, i) => {
   });
 });
 
-  // School classes and meetings: fixed-time bricks with no drive time.
+  // School periods (classes, prep, lunch, gym) are full-width background blocks;
+  // anything that happens during one is drawn inside it, slightly indented.
   const CLASS_STYLE = { spanish: ['📚', 'blue'], gym: ['🏀', 'green'], prep: ['📝', 'grey'], lunch: ['🥪', 'grey'] };
-  (schoolDay?.classes || []).forEach((c, i) => {
+  const periods = (schoolDay?.classes || []).map((c, i) => {
     const [icon, color] = CLASS_STYLE[c.kind] || ['📚', 'blue'];
-    groupedItems.push({
-      groupStart: c.start, groupEnd: c.end,
-      blocks: [{ blockType: 'school', id: `class-${c.section || c.kind}-${i}`, start: c.start, end: c.end, label: `${icon} ${c.label || `Class ${c.section}`}`, color }]
-    });
+    return { id: `class-${c.section || c.kind}-${i}`, start: c.start, end: c.end, label: `${icon} ${c.label || `Class ${c.section}`}`, color };
   });
+  // Meetings are ordinary bricks, so they nest inside the period they fall in.
   (schoolDay?.meetings || []).forEach((m, i) => groupedItems.push({
     groupStart: m.start, groupEnd: m.end,
-    blocks: [{ blockType: 'school', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}${m.student ? ` · ${m.student.split('@')[0]}` : ''}`, color: 'purple',
+    blocks: [{ blockType: 'meeting', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}${m.student ? ` · ${m.student.split('@')[0]}` : ''}`, color: 'purple',
       notes: [m.block && `Block: ${m.block}`, m.student, m.notes].filter(Boolean).join(' · '),
       details: `${m.label}\n${format12Hour(m.start)} – ${format12Hour(m.end)}${m.block ? ` (${m.block})` : ''}\n${m.student}${m.notes ? `\n\nNotes: ${m.notes}` : ''}` }]
   }));
@@ -370,11 +369,18 @@ allMainEvents.forEach((evt, i) => {
     });
 
     const numCols = columns.length;
-    const width = 100 / numCols;
 
     cluster.forEach(group => {
-      const left = group.column * width;
-      const layoutProps = { width: `calc(${width}% - 4px)`, left: `${left}%` };
+      // Columns share the space right of the time labels (50px) minus a 10px margin,
+      // so the last one no longer runs off the screen. Inside a school period the
+      // space starts 28px further in, leaving the period's edge and name visible.
+      const gStart = timeToMins(group.groupStart), gEnd = timeToMins(group.groupEnd);
+      const nested = periods.some(p => timeToMins(p.start) < gEnd && timeToMins(p.end) > gStart);
+      const inset = 60 + (nested ? 28 : 0);
+      const layoutProps = {
+        left: `calc(${50 + (nested ? 28 : 0)}px + (100% - ${inset}px) * ${group.column / numCols})`,
+        width: `calc((100% - ${inset}px) / ${numCols} - 4px)`
+      };
 
       group.blocks.forEach(item => {
         if (item.blockType === 'custom') {
@@ -384,7 +390,7 @@ allMainEvents.forEach((evt, i) => {
         } else if (item.blockType === 'transit') {
           const clickHandler = item.source === 'custom' ? () => { setCustomDraft(item.parentEvt); setIsCustomModalOpen(true); } : () => openModal(item.parentEvt, item.subEvt);
           timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} type="transit" onClick={clickHandler} layout={layoutProps} />);
-        } else if (item.blockType === 'school') {
+        } else if (item.blockType === 'meeting') {
           timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} notes={item.notes} onClick={() => { if (item.details) alert(item.details); }} layout={layoutProps} />);
         } else if (item.blockType === 'main-sub') {
           // THE FIX: Tells Cozi events to look inside venueData for the map link and name!
@@ -392,6 +398,10 @@ allMainEvents.forEach((evt, i) => {
         }
       });
         });
+  });
+
+  periods.forEach(p => {
+    timelineBlocks.unshift(<Brick key={p.id} date={currentDate} start={p.start} end={p.end} label={p.label} color={p.color} isCozi={false} isAllDay={false} layout={{ left: '50px', width: 'calc(100% - 60px)', zIndex: 2 }} />);
   });
 
   return (

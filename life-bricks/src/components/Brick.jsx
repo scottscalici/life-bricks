@@ -82,12 +82,10 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
     position: 'absolute',
     top: `${startMins * CONFIG.pixelsPerMinute}px`,
     height: `${duration * CONFIG.pixelsPerMinute}px`,
-    // Apply layout if clustered, otherwise default to full width minus the 60px margin/padding
+    // Full width right of the 50px time labels unless App gives a column layout
+    // (its left/width already include the label space and margin).
     width: layout ? layout.width : 'calc(100% - 60px)',
-    // Push everything over 50px to clear the time labels, then apply the clustering percentage
-    left: layout ? `calc(50px + ${layout.left})` : '50px',
-    // Prevents columns from pushing past the right edge of the screen
-    maxWidth: 'calc(100% - 60px)',
+    left: layout ? layout.left : '50px',
     background: backgroundStyle,
     color: isTransit ? '#2c3e50' : 'white',
     borderRadius: '6px',
@@ -98,7 +96,7 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
     overflow: 'hidden',
     border: isCozi ? '1px dashed white' : 'none',
     transition: 'transform 0.1s',
-    zIndex: isTransit ? 5 : 10
+    zIndex: layout?.zIndex ?? (isTransit ? 5 : 10)
   };
 
   return (
