@@ -363,10 +363,14 @@ allMainEvents.forEach((evt, i) => {
 });
 
   // School classes and meetings: fixed-time bricks with no drive time.
-  (schoolDay?.classes || []).forEach(c => groupedItems.push({
-    groupStart: c.start, groupEnd: c.end,
-    blocks: [{ blockType: 'school', id: `class-${c.section}`, start: c.start, end: c.end, label: `📚 Class ${c.section}`, color: 'blue' }]
-  }));
+  const CLASS_STYLE = { spanish: ['📚', 'blue'], gym: ['🏀', 'green'], prep: ['📝', 'grey'], lunch: ['🥪', 'grey'] };
+  (schoolDay?.classes || []).forEach((c, i) => {
+    const [icon, color] = CLASS_STYLE[c.kind] || ['📚', 'blue'];
+    groupedItems.push({
+      groupStart: c.start, groupEnd: c.end,
+      blocks: [{ blockType: 'school', id: `class-${c.section || c.kind}-${i}`, start: c.start, end: c.end, label: `${icon} ${c.label || `Class ${c.section}`}`, color }]
+    });
+  });
   (schoolDay?.meetings || []).forEach((m, i) => groupedItems.push({
     groupStart: m.start, groupEnd: m.end,
     blocks: [{ blockType: 'school', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}${m.student ? ` · ${m.student.split('@')[0]}` : ''}`, color: 'purple',

@@ -6,7 +6,9 @@
 //   schedule_overrides/{date}       { blocks: [...] }  one-day bell schedule changes
 //                                   (optional: skipped if Firebase won't share it)
 //   bookings (where date == ...)    meetings from the spanish-school scheduler
-// Classes are the sections whose trailing letter matches the day's cycle.
+// Classes are the sections whose trailing letter matches the day's cycle, plus
+// your own prep/lunch/gym blocks from schedule.js.
+import { MY_SCHEDULE } from './schedule.js';
 
 const PROJECT = 'senorplus-1926c';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
@@ -78,11 +80,14 @@ export async function schoolDay(date, env) {
   const overrides = new Map((override?.blocks || []).map(b => [sectionKey(b), b]));
   const blocks = (schedule?.blocks || []).map(b => overrides.get(sectionKey(b)) || b);
   overrides.forEach((b, k) => { if (!blocks.some(x => sectionKey(x) === k)) blocks.push(b); });
-  const classes = ciclo
-    ? blocks.filter(b => b.start && b.end && sectionKey(b).endsWith(ciclo))
-        .map(b => ({ section: sectionKey(b), start: b.start, end: b.end }))
-        .sort((a, b) => a.start.localeCompare(b.start))
+  const mine = ciclo ? MY_SCHEDULE.filter(b => b.cycles.includes(ciclo)) : [];
+  const mySections = new Set(mine.map(sectionKey).filter(Boolean));
+  const spanish = ciclo
+    ? blocks.filter(b => b.start && b.end && sectionKey(b).endsWith(ciclo) && !mySections.has(sectionKey(b)))
+        .map(b => ({ section: sectionKey(b), start: b.start, end: b.end, label: `Spanish ${sectionKey(b)}`, kind: 'spanish' }))
     : [];
+  const classes = [...spanish, ...mine.map(b => ({ section: sectionKey(b), start: b.start, end: b.end, label: b.label, kind: b.kind }))]
+    .sort((a, b) => a.start.localeCompare(b.start));
 
   const meetings = bookings
     .filter(b => b.status !== 'cancelled' && Number.isFinite(b.startMins) && Number.isFinite(b.endMins))
