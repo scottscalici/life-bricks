@@ -9,7 +9,7 @@ export const CONFIG = {
 
 // The passphrase matches the DASHBOARD_KEY secret in Cloudflare; this browser
 // asks for it once. A wrong or changed one gets a 401: ask again and retry once.
-function getDashboardKey(message = 'Life Bricks passphrase (for Cozi):') {
+function getDashboardKey(message = 'Life Bricks passphrase:') {
   let key = localStorage.getItem('dashboard_key');
   if (!key) {
     key = prompt(message);
@@ -36,9 +36,11 @@ export function fetchCozi() {
 // { ciclo, dia, status, note, classes: [{section, start, end}], meetings: [{start, end, label, student, block, notes}] }
 export async function fetchSchoolDay(date) {
   const res = await fetchWithKey(`/api/school?date=${date}`);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `School info failed (${res.status})`);
-  return data;
+  const body = await res.text();
+  let data = null;
+  try { data = JSON.parse(body); } catch { /* worker.js sends plain-text errors */ }
+  if (!res.ok) throw new Error((data && data.error) || body.trim() || `School info failed (${res.status})`);
+  return data || {};
 }
   
   export function getMinutesFromStart(timeStr) {
