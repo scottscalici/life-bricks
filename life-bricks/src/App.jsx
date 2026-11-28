@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { collection, getDocs, doc, setDoc, query, where, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { db } from './firebase'
-import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchSchoolDay, format12Hour } from './utils'
+import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchGoogle, fetchSchoolDay, format12Hour, eventsForDate } from './utils'
 import Brick from './components/Brick'
 import { CustomBrickModal, EnrichmentModal } from './components/Modals'
 
@@ -10,6 +10,7 @@ function App() {
   const [coziEvents, setCoziEvents] = useState([]);
   const [schoolDay, setSchoolDay] = useState(null);   // A/B day, classes and meetings from Sitio de Español
   const [schoolError, setSchoolError] = useState('');
+  const [calendarError, setCalendarError] = useState('');
   const [customEvents, setCustomEvents] = useState([]);
   const [enrichments, setEnrichments] = useState({});
   const [selectedCozi, setSelectedCozi] = useState(null);
@@ -44,6 +45,41 @@ function App() {
     return () => { current = false; };
   }, [currentDate]);
 
+  // Calendars load on their own so slow Firebase reads don't hold them up;
+  // a late answer for a day you've moved off is ignored.
+  useEffect(() => {
+    let current = true;
+    const loadCalendars = async () => {
+      // Calendars: Cozi, plus Google Calendar if its feed is set up (worker.js).
+      // Problems are shown in the header instead of failing silently.
+      const problems = [];
+      const loadFeed = async (fetcher, name) => {
+        try {
+          const res = await fetcher();
+          const text = await res.text();
+          if (res.status === 404 && name === 'Google Calendar') return [];   // not set up: optional
+          if (!res.ok) { problems.push(`${name}: ${text.trim() || res.status}`); return []; }
+          return eventsForDate(text, currentDate);
+        } catch (err) {
+          console.error(err);
+          problems.push(`${name}: ${err.message}`);
+          return [];
+        }
+      };
+      const [cozi, google] = await Promise.all([loadFeed(fetchCozi, 'Cozi'), loadFeed(fetchGoogle, 'Google Calendar')]);
+      // Cozi can include some Google events too; show each one once.
+      const seen = new Set(cozi.map(ev => `${ev.label}|${ev.start}`));
+      if (!current) return;
+      setCoziEvents([
+        ...cozi.map(ev => ({ ...ev, color: 'orange', isCozi: true })),
+        ...google.filter(ev => !seen.has(`${ev.label}|${ev.start}`)).map(ev => ({ ...ev, color: 'teal', isCozi: true }))
+      ]);
+      setCalendarError(problems.join(' · '));
+    };
+    loadCalendars();
+    return () => { current = false; };
+  }, [currentDate]);
+
   useEffect(() => {
     const fetchEverything = async () => {
       try {
@@ -68,90 +104,6 @@ function App() {
         setCustomEvents(customSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
       } catch (err) { console.error(err); }
 
-      try {
-        const res = await fetchCozi();
-        const rawText = await res.text();
-        if (!rawText || !rawText.includes("BEGIN:VCALENDAR")) return;
-        const cleanText = rawText.replace(/\r?\n[ \t]/g, '');
-        const dateMatch = currentDate.replace(/-/g, ''); 
-        const targetDateNum = parseInt(dateMatch);
-        const targetDateObj = new Date(currentDate + "T12:00:00"); 
-        const daysOfWeek = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-        const targetDayStr = daysOfWeek[targetDateObj.getDay()];
-
-        const vevents = cleanText.split("BEGIN:VEVENT");
-        const parsedEvents = [];
-
-        vevents.forEach(block => {
-          const titleMatch = block.match(/SUMMARY(?:;[^:]*)?:([^\r\n]*)/);
-          if (!titleMatch) return;
-          const label = titleMatch[1].trim();
-          const dtStartMatch = block.match(/DTSTART(?:;[^:]*)?:([^\r\n]*)/);
-          const dtEndMatch = block.match(/DTEND(?:;[^:]*)?:([^\r\n]*)/);
-          if (!dtStartMatch) return;
-
-          const startString = dtStartMatch[1];
-          const endString = dtEndMatch ? dtEndMatch[1] : startString;
-          const startDateNum = parseInt(startString.substring(0, 8));
-          const endDateNum = parseInt(endString.substring(0, 8));
-          const timeRegex = /T(\d{2})(\d{2})/;
-          let hasTime = false, start = null, end = null;
-          const startTimeMatch = startString.match(timeRegex);
-          
-          if (startTimeMatch) {
-            hasTime = true;
-            start = `${startTimeMatch[1]}:${startTimeMatch[2]}`;
-            const endTimeMatch = endString.match(timeRegex);
-            if (endTimeMatch) { end = `${endTimeMatch[1]}:${endTimeMatch[2]}`; } else { end = addMinutes(start, 60); }
-          }
-
-          let isMatch = false;
-          if (hasTime) {
-            if (targetDateNum >= startDateNum && targetDateNum <= endDateNum) isMatch = true;
-          } else {
-            if (startDateNum === endDateNum && targetDateNum === startDateNum) isMatch = true;
-            else if (targetDateNum >= startDateNum && targetDateNum < endDateNum) isMatch = true;
-          }
-
-          const rruleMatch = block.match(/RRULE(?:;[^:]*)?:([^\r\n]*)/);
-          if (rruleMatch && !isMatch && targetDateNum >= startDateNum) {
-            const rrule = rruleMatch[1];
-            const freqMatch = rrule.match(/FREQ=([^;]+)/);
-            const untilMatch = rrule.match(/UNTIL=(\d{8})/);
-            const bydayMatch = rrule.match(/BYDAY=([^;]+)/);
-            const freq = freqMatch ? freqMatch[1] : null;
-            const until = untilMatch ? parseInt(untilMatch[1]) : 99999999;
-            const bydays = bydayMatch ? bydayMatch[1].split(',') : [];
-
-            if (targetDateNum <= until) {
-              if (freq === 'DAILY') { isMatch = true; } 
-              else if (freq === 'WEEKLY') {
-                if (bydays.length === 0) {
-                    const startObj = new Date(startDateNum.toString().replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3T12:00:00'));
-                    if (startObj.getDay() === targetDateObj.getDay()) isMatch = true;
-                } else if (bydays.some(day => day.includes(targetDayStr))) { isMatch = true; }
-              } else if (freq === 'MONTHLY') {
-                  const startDayMatch = startDateNum.toString().substring(6, 8);
-                  const targetDayMatch = targetDateNum.toString().substring(6, 8);
-                  if (startDayMatch === targetDayMatch) isMatch = true;
-                  if (bydays.length > 0 && bydays.some(day => day.includes(targetDayStr))) isMatch = true;
-              } else if (freq === 'YEARLY') {
-                  const startMonthDay = startDateNum.toString().substring(4, 8);
-                  const targetMonthDay = targetDateNum.toString().substring(4, 8);
-                  if (startMonthDay === targetMonthDay) isMatch = true;
-              }
-            }
-          }
-
-          const exdateLines = block.match(/EXDATE[^\r\n]*/g);
-          if (exdateLines) {
-            exdateLines.forEach(line => { if (line.includes(targetDateNum.toString())) isMatch = false; });
-          }
-
-          if (isMatch) { parsedEvents.push({ id: Math.random().toString(36).substr(2, 9), label, start, end, color: 'orange', isCozi: true, isAllDay: !hasTime }); }
-        });
-        setCoziEvents(parsedEvents);
-      } catch (err) { console.error("🚨 FATAL FETCH ERROR:", err); }
     };
     fetchEverything();
   }, [currentDate]);
@@ -456,6 +408,7 @@ allMainEvents.forEach((evt, i) => {
             </span>
           )}
           {schoolError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load school schedule: {schoolError}</div>}
+          {calendarError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load calendar: {calendarError}</div>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button onClick={() => changeDate(-1)} style={{ padding: '8px 12px', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', backgroundColor: '#ecf0f1' }}>◀ Prev</button>

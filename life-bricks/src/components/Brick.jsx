@@ -56,7 +56,7 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
   const endMins = getMinutesFromStart(end);
   const duration = Math.max(endMins - startMins, 15); 
 
-  const bgColors = { green: '#2ecc71', blue: '#3498db', orange: '#e67e22', purple: '#9b59b6', grey: '#95a5a6', custom: '#e74c3c' };
+  const bgColors = { green: '#2ecc71', blue: '#3498db', orange: '#e67e22', purple: '#9b59b6', grey: '#95a5a6', teal: '#16a085', custom: '#e74c3c' };
   
   const isTransit = type === 'transit';
   const blockColor = isTransit ? '#bdc3c7' : (bgColors[color] || bgColors.grey);
