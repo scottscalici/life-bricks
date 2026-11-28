@@ -15,7 +15,8 @@
   },
   "workers_dev": true,
   "preview_urls": true,
-  // COZI_FEED_URL and DASHBOARD_KEY are secrets set in the Cloudflare dashboard;
+  // COZI_FEED_URL and DASHBOARD_KEY are secrets set in the Cloudflare dashboard
+  // (SENORPLUS_API_KEY is optional, for /api/school's Firestore reads);
   // keep them on each deploy. The VITE_* values are build variables there.
   "keep_vars": true
 }

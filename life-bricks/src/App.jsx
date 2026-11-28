@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react'
 import { collection, getDocs, doc, setDoc, query, where, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { db } from './firebase'
-import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi } from './utils'
+import { CONFIG, addMinutes, subtractMinutes, getLocalDateString, fetchCozi, fetchSchoolDay, format12Hour } from './utils'
 import Brick from './components/Brick'
 import { CustomBrickModal, EnrichmentModal } from './components/Modals'
 
 function App() {
   const [currentDate, setCurrentDate] = useState(getLocalDateString());
   const [coziEvents, setCoziEvents] = useState([]);
+  const [schoolDay, setSchoolDay] = useState(null);   // A/B day, classes and meetings from Sitio de Español
+  const [schoolError, setSchoolError] = useState('');
   const [customEvents, setCustomEvents] = useState([]);
   const [enrichments, setEnrichments] = useState({});
   const [selectedCozi, setSelectedCozi] = useState(null);
@@ -29,6 +31,18 @@ function App() {
     const newDate = new Date(y, m - 1, d + days);
     setCurrentDate(getLocalDateString(newDate));
   };
+
+  // School day (A/B, classes, meetings) loads on its own so a slow Firebase read
+  // doesn't hold it up; a late answer for a day you've moved off is ignored.
+  useEffect(() => {
+    let current = true;
+    setSchoolDay(null);
+    setSchoolError('');
+    fetchSchoolDay(currentDate)
+      .then(data => { if (current) setSchoolDay(data); })
+      .catch(err => { console.error(err); if (current) setSchoolError(err.message); });
+    return () => { current = false; };
+  }, [currentDate]);
 
   useEffect(() => {
     const fetchEverything = async () => {
@@ -348,6 +362,19 @@ allMainEvents.forEach((evt, i) => {
   });
 });
 
+  // School classes and meetings: fixed-time bricks with no drive time.
+  (schoolDay?.classes || []).forEach(c => groupedItems.push({
+    groupStart: c.start, groupEnd: c.end,
+    blocks: [{ blockType: 'school', id: `class-${c.section}`, start: c.start, end: c.end, label: `📚 Class ${c.section}`, color: 'blue' }]
+  }));
+  (schoolDay?.meetings || []).forEach((m, i) => groupedItems.push({
+    groupStart: m.start, groupEnd: m.end,
+    blocks: [{ blockType: 'school', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}${m.student ? ` · ${m.student.split('@')[0]}` : ''}`, color: 'purple',
+      notes: [m.block && `Block: ${m.block}`, m.student, m.notes].filter(Boolean).join(' · '),
+      details: `${m.label}\n${format12Hour(m.start)} – ${format12Hour(m.end)}${m.block ? ` (${m.block})` : ''}\n${m.student}${m.notes ? `\n\nNotes: ${m.notes}` : ''}` }]
+  }));
+  groupedItems.sort((a, b) => timeToMins(a.groupStart) - timeToMins(b.groupStart));
+
   const clusters = [];
   let currentCluster = [];
   let clusterEnd = 0;
@@ -398,6 +425,8 @@ allMainEvents.forEach((evt, i) => {
         } else if (item.blockType === 'transit') {
           const clickHandler = item.source === 'custom' ? () => { setCustomDraft(item.parentEvt); setIsCustomModalOpen(true); } : () => openModal(item.parentEvt, item.subEvt);
           timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} type="transit" onClick={clickHandler} layout={layoutProps} />);
+        } else if (item.blockType === 'school') {
+          timelineBlocks.push(<Brick key={item.id} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} notes={item.notes} onClick={() => { if (item.details) alert(item.details); }} layout={layoutProps} />);
         } else if (item.blockType === 'main-sub') {
           // THE FIX: Tells Cozi events to look inside venueData for the map link and name!
           timelineBlocks.push(<Brick key={item.originalId || Math.random()} date={currentDate} start={item.start} end={item.end} label={item.label} color={item.color} isCozi={false} isAllDay={false} notes={item.notes} venueName={item.venueData ? item.venueData.name : item.location} mapsLink={item.venueData ? item.venueData.mapsLink : null} onClick={() => openModal(item.parentEvt, item.subEvt)} layout={layoutProps} />);
@@ -410,7 +439,20 @@ allMainEvents.forEach((evt, i) => {
     <div style={{ padding: '20px', fontFamily: 'sans-serif', backgroundColor: '#f4f4f4', minHeight: '100vh', position: 'relative' }}>
       
       <div style={{ marginBottom: '20px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2>Life Bricks Dashboard</h2>
+        <div>
+          <h2 style={{ margin: 0 }}>Life Bricks Dashboard</h2>
+          {schoolDay?.ciclo && (
+            <span style={{ display: 'inline-block', marginTop: '6px', background: '#3498db', color: 'white', borderRadius: '12px', padding: '2px 10px', fontSize: '0.8rem', fontWeight: 'bold' }}>
+              Day {schoolDay.ciclo}{schoolDay.dia ? ` · #${schoolDay.dia}` : ''}{schoolDay.meetings?.length ? ` · ${schoolDay.meetings.length} meeting${schoolDay.meetings.length === 1 ? '' : 's'}` : ''}
+            </span>
+          )}
+          {schoolDay && !schoolDay.ciclo && schoolDay.status && schoolDay.status !== 'school' && (
+            <span style={{ display: 'inline-block', marginTop: '6px', background: '#95a5a6', color: 'white', borderRadius: '12px', padding: '2px 10px', fontSize: '0.8rem', fontWeight: 'bold' }}>
+              No school{schoolDay.note ? ` · ${schoolDay.note}` : ''}
+            </span>
+          )}
+          {schoolError && <div style={{ marginTop: '6px', color: '#c0392b', fontSize: '0.8rem' }}>Couldn't load school schedule: {schoolError}</div>}
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button onClick={() => changeDate(-1)} style={{ padding: '8px 12px', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', backgroundColor: '#ecf0f1' }}>◀ Prev</button>
           <input type="date" value={currentDate} onChange={(e) => setCurrentDate(e.target.value)} style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }} />
