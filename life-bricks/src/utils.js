@@ -111,12 +111,16 @@ const placeWords = text => (text || '').toLowerCase().normalize('NFKD').replace(
 // of the place's name must appear in the location, e.g. "Dakota Gym" matches
 // "Dakota High School (Main Gym)". The place with the most matching words wins.
 export function matchVenue(location, venues) {
-  const where = new Set(placeWords(location));
+  const whereWords = placeWords(location);
+  const where = new Set(whereWords);
   if (!where.size) return null;
+  // Spacing differences don't matter: "Bootcamp" matches "Boot Camp" and vice versa.
+  const squashed = whereWords.join('');
   let best = null, bestScore = 0;
   (venues || []).forEach(v => {
     const words = placeWords(v.name);
-    if (words.length && words.every(w => where.has(w)) && words.length > bestScore) { best = v; bestScore = words.length; }
+    const matches = words.length && (words.every(w => where.has(w)) || squashed.includes(words.join('')));
+    if (matches && words.length > bestScore) { best = v; bestScore = words.length; }
   });
   return best;
 }
