@@ -1,0 +1,94 @@
+// /api/school?date=YYYY-MM-DD for Life Bricks: that day's A/B cycle, class
+// periods and meetings, read from the Sitio de Español Firebase project
+// (senorplus-1926c) through Firestore's REST API:
+//   config/academic_year_YYYY_YYYY  { map: [{ fecha, ciclo, dia, status, note }] }
+//   config/class_schedule           { blocks: [{ section: "1B", start, end }] }
+//   schedule_overrides/{date}       { blocks: [...] }  one-day bell schedule changes
+//   bookings (where date == ...)    meetings from the spanish-school scheduler
+// Classes are the sections whose trailing letter matches the day's cycle.
+
+const PROJECT = 'senorplus-1926c';
+const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+const MEETING_LABELS = { AMES: 'AMES meeting', CAS: 'CAS interview', EE: 'Extended Essay' };
+
+// Firestore REST wraps every value in its type ({ stringValue: "A" }); unwrap it.
+function fromFirestore(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('nullValue' in v) return null;
+  if ('mapValue' in v) return fields(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFirestore);
+  return null;
+}
+function fields(f = {}) {
+  return Object.fromEntries(Object.entries(f).map(([k, v]) => [k, fromFirestore(v)]));
+}
+
+function withKey(url, env) {
+  return env.SENORPLUS_API_KEY ? `${url}${url.includes('?') ? '&' : '?'}key=${env.SENORPLUS_API_KEY}` : url;
+}
+
+async function getDoc(path, env) {
+  const res = await fetch(withKey(`${BASE}/${path}`, env));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Firestore ${path} (${res.status})`);
+  return fields((await res.json()).fields);
+}
+
+async function bookingsOn(date, env) {
+  const res = await fetch(withKey(`${BASE}:runQuery`, env), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: 'bookings' }],
+      where: { fieldFilter: { field: { fieldPath: 'date' }, op: 'EQUAL', value: { stringValue: date } } }
+    } })
+  });
+  if (!res.ok) throw new Error(`Firestore bookings (${res.status})`);
+  return (await res.json()).filter(r => r.document).map(r => fields(r.document.fields));
+}
+
+// Same rule as the scheduler: school years start in July.
+export function academicYearDoc(date) {
+  const [y, m] = date.split('-').map(Number);
+  return m >= 7 ? `academic_year_${y}_${y + 1}` : `academic_year_${y - 1}_${y}`;
+}
+
+const hhmm = mins => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+const sectionKey = b => (b.section || '').trim().toUpperCase();
+
+export async function schoolDay(date, env) {
+  const [year, schedule, override, bookings] = await Promise.all([
+    getDoc(`config/${academicYearDoc(date)}`, env),
+    getDoc('config/class_schedule', env),
+    getDoc(`schedule_overrides/${date}`, env),
+    bookingsOn(date, env)
+  ]);
+  const day = (year?.map || []).find(d => d.fecha === date) || null;
+  const ciclo = day && (day.status || 'school') === 'school' && day.ciclo ? String(day.ciclo).toUpperCase() : null;
+
+  // An override replaces only the sections it lists (see sitiodeespanol classSchedule.js).
+  const overrides = new Map((override?.blocks || []).map(b => [sectionKey(b), b]));
+  const blocks = (schedule?.blocks || []).map(b => overrides.get(sectionKey(b)) || b);
+  overrides.forEach((b, k) => { if (!blocks.some(x => sectionKey(x) === k)) blocks.push(b); });
+  const classes = ciclo
+    ? blocks.filter(b => b.start && b.end && sectionKey(b).endsWith(ciclo))
+        .map(b => ({ section: sectionKey(b), start: b.start, end: b.end }))
+        .sort((a, b) => a.start.localeCompare(b.start))
+    : [];
+
+  const meetings = bookings
+    .filter(b => b.status !== 'cancelled' && Number.isFinite(b.startMins) && Number.isFinite(b.endMins))
+    .map(b => ({
+      start: hhmm(b.startMins), end: hhmm(b.endMins),
+      type: b.meetingType || '', label: MEETING_LABELS[b.meetingType] || b.meetingType || 'Meeting',
+      student: b.studentEmail || '', block: b.blockLabel || '', notes: b.notes || ''
+    }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  return { date, ciclo, dia: day?.dia ?? null, status: day ? (day.status || 'school') : null, note: day?.note || '', classes, meetings };
+}

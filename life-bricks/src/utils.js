@@ -18,14 +18,27 @@ function getDashboardKey(message = 'Life Bricks passphrase (for Cozi):') {
   return key;
 }
 
-export async function fetchCozi() {
-  const send = () => fetch(CONFIG.coziUrl, { headers: { 'X-Dashboard-Key': getDashboardKey() || '' } });
+// Calls one of worker.js's passphrase-protected /api paths.
+async function fetchWithKey(url) {
+  const send = () => fetch(url, { headers: { 'X-Dashboard-Key': getDashboardKey() || '' } });
   let res = await send();
   if (res.status === 401) {
     localStorage.removeItem('dashboard_key');
     if (getDashboardKey("That passphrase didn't work. Life Bricks passphrase:")) res = await send();
   }
   return res;
+}
+
+export function fetchCozi() {
+  return fetchWithKey(CONFIG.coziUrl);
+}
+
+// { ciclo, dia, status, note, classes: [{section, start, end}], meetings: [{start, end, label, student, block, notes}] }
+export async function fetchSchoolDay(date) {
+  const res = await fetchWithKey(`/api/school?date=${date}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `School info failed (${res.status})`);
+  return data;
 }
   
   export function getMinutesFromStart(timeStr) {
