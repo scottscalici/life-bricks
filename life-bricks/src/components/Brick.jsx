@@ -89,7 +89,7 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
     background: backgroundStyle,
     color: isTransit ? '#2c3e50' : 'white',
     borderRadius: '6px',
-    padding: '8px',
+    padding: isTransit ? '3px 6px' : '8px',
     boxSizing: 'border-box',
     borderLeft: `4px solid ${isCozi ? 'rgba(255,255,255,0.6)' : (isTransit ? '#7f8c8d' : 'rgba(0,0,0,0.2)')}`,
     boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
@@ -98,6 +98,20 @@ export default function Brick({ date, start, end, label, color, isCozi, isAllDay
     transition: 'transform 0.1s',
     zIndex: layout?.zIndex ?? (isTransit ? 5 : 10)
   };
+
+  // Drive / home / wait bricks are often short: show just the label, smaller,
+  // using as many lines as fit. Labels without a clock time get the start time.
+  if (isTransit && !isAllDay) {
+    const lines = Math.max(1, Math.floor((duration * CONFIG.pixelsPerMinute - 6) / 15));
+    const text = /\d:\d\d/.test(label) ? label : `${format12Hour(start)} · ${label}`;
+    return (
+      <div style={containerStyle} onClick={onClick} title={`${format12Hour(start)} - ${format12Hour(end)}: ${label}`}>
+        <div style={{ fontSize: '0.78rem', lineHeight: '15px', fontWeight: 'bold', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', wordBreak: 'break-word', pointerEvents: 'none' }}>
+          {text}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div 
