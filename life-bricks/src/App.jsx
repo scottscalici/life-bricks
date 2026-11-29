@@ -268,6 +268,25 @@ coziEvents.forEach(evt => {
 // Step 2: Sort Chronologically
 allMainEvents.sort((a, b) => timeToMins(a.start) - timeToMins(b.start));
 
+// Calendar events at saved places drive from home by default. Back-to-back ones
+// (the next starts within 2 hours of this one ending) chain instead: same place =
+// stay there, different place = drive straight over, and only the last one gets
+// the drive home.
+const drivesTo = e => e.source === 'cozi' && !e.parentEvt && Number(e.place?.defaultTravelMins) > 0;
+allMainEvents.forEach((evt, i) => {
+  if (!drivesTo(evt)) return;
+  evt.homeMins = Number(evt.place.defaultTravelMins);
+  if (evt.travelTime === undefined) evt.travelTime = evt.homeMins;
+  const next = allMainEvents[i + 1];
+  const gap = next ? timeToMins(next.start) - timeToMins(evt.end) : -1;
+  if (next && drivesTo(next) && gap >= 0 && gap <= 120) {
+    next.isChained = true;
+    // Same place: no drive. Different place: we don't know the drive between
+    // the two, so use the next place's drive time from home as an estimate.
+    next.travelTime = next.place.id === evt.place.id ? 0 : Number(next.place.defaultTravelMins);
+  }
+});
+
 // Step 3: Look Ahead & Build Smart Groups
 const groupedItems = [];
 
@@ -280,7 +299,7 @@ allMainEvents.forEach((evt, i) => {
 
   // Calendar events use the matched place's saved drive time.
   const venueData = isCalendarEvent ? evt.place : venues.find(v => v.id === evt.location);
-  const travelMins = isCalendarEvent ? Number(evt.place.defaultTravelMins) : (Number(evt.travelTime) || 0);
+  const travelMins = Number(evt.travelTime) || 0;
   const bufferMins = Number(evt.arrivalBuffer) || 0;
   const leeway = travelMins > 0 ? 5 : 0;
   const totalPrepMins = travelMins + bufferMins + leeway;
@@ -290,7 +309,9 @@ allMainEvents.forEach((evt, i) => {
   const nextEvt = allMainEvents[i + 1];
   const isChainedToNext = nextEvt ? nextEvt.isChained : false;
 
-  let returnTotalMins = travelMins > 0 ? travelMins + 5 : 0;
+  // Calendar events drive home from their place even when they arrived from another event.
+  const homeMins = isCalendarEvent ? evt.homeMins : travelMins;
+  let returnTotalMins = homeMins > 0 ? homeMins + 5 : 0;
   if (evt.hasReturnErrand) returnTotalMins += (Number(evt.errandDuration) || 0);
   const returnEnd = returnTotalMins > 0 ? addMinutes(evt.end, returnTotalMins) : null;
 
@@ -299,7 +320,7 @@ allMainEvents.forEach((evt, i) => {
   // 1. Departure Block
   if (totalPrepMins > 0) {
     if (isChainedFromPrev) {
-       blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Drive to ${venueData ? venueData.name : 'next'} (${travelMins}m)`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
+       blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Drive to ${venueData ? venueData.name : 'next'} (${isCalendarEvent ? '~' : ''}${travelMins}m)`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
     } else {
        blocks.push({ id: `${evt.id || evt.originalId}-dep`, source: evt.source, blockType: 'transit', start: transitStart, end: evt.start, label: `🚗 Leave by ${format12Hour(transitStart)}${venueData ? ` → ${venueData.name}` : ''}${travelMins ? ` (${travelMins}m)` : ''}`, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
     }
@@ -323,7 +344,7 @@ allMainEvents.forEach((evt, i) => {
     const gapMins = timeToMins(nextTransitStart) - timeToMins(evt.end);
 
     if (gapMins > 0) {
-      const isSameVenue = evt.location === nextEvt.location && evt.location !== '';
+      const isSameVenue = (evt.place && nextEvt.place) ? evt.place.id === nextEvt.place.id : (evt.location === nextEvt.location && evt.location !== '');
       const gapLabel = isSameVenue ? `⏳ Remain at venue` : `⏳ Free time / Hang out`;
       
       blocks.push({ id: `${evt.id || evt.originalId}-gap`, source: evt.source, blockType: 'transit', start: evt.end, end: nextTransitStart, label: gapLabel, color: 'grey', parentEvt: evt.parentEvt || evt, subEvt: evt.source === 'cozi' ? evt : null });
