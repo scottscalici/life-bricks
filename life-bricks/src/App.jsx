@@ -268,18 +268,28 @@ coziEvents.forEach(evt => {
 // Step 2: Sort Chronologically
 allMainEvents.sort((a, b) => timeToMins(a.start) - timeToMins(b.start));
 
-// Calendar events at saved places drive from home by default. Back-to-back ones
-// (the next starts within 2 hours of this one ending) chain instead: same place =
-// stay there, different place = drive straight over, and only the last one gets
-// the drive home.
+// Calendar events at saved places drive from home by default, except:
+// - At school (the UAIS place) on a school day, up to an hour after the last
+//   period: you're already there, so no "Leave by" (the drive home stays).
+// - Back-to-back ones (the next starts within 2 hours of this one ending) chain:
+//   same place = stay there; a different place = drive straight over, but only
+//   when both list the same people (otherwise it's someone else's ride).
+//   Only the last one in a chain gets the drive home.
 const drivesTo = e => e.source === 'cozi' && !e.parentEvt && Number(e.place?.defaultTravelMins) > 0;
+const isSchoolPlace = place => /^uais/.test(place?.id || '') || (place?.name || '').trim().toUpperCase() === 'UAIS';
+const schoolEndMins = Math.max(-1, ...(schoolDay?.classes || []).map(c => timeToMins(c.end)));
+const samePeople = (a, b) => !!a.people && !!b.people && a.people === b.people;
 allMainEvents.forEach((evt, i) => {
   if (!drivesTo(evt)) return;
   evt.homeMins = Number(evt.place.defaultTravelMins);
-  if (evt.travelTime === undefined) evt.travelTime = evt.homeMins;
+  if (evt.travelTime === undefined) {
+    const atSchoolAlready = isSchoolPlace(evt.place) && schoolEndMins >= 0 && timeToMins(evt.start) <= schoolEndMins + 60;
+    evt.travelTime = atSchoolAlready ? 0 : evt.homeMins;
+  }
   const next = allMainEvents[i + 1];
   const gap = next ? timeToMins(next.start) - timeToMins(evt.end) : -1;
-  if (next && drivesTo(next) && gap >= 0 && gap <= 120) {
+  const sameRide = next && (next.place?.id === evt.place.id || samePeople(evt, next));
+  if (next && drivesTo(next) && sameRide && gap >= 0 && gap <= 120) {
     next.isChained = true;
     // Same place: no drive. Different place: we don't know the drive between
     // the two, so use the next place's drive time from home as an estimate.
