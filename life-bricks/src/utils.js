@@ -116,11 +116,15 @@ export function matchVenue(location, venues) {
   if (!where.size) return null;
   // Spacing differences don't matter: "Bootcamp" matches "Boot Camp" and vice versa.
   const squashed = whereWords.join('');
-  let best = null, bestScore = 0;
+  // Most matching words wins; on a tie, the place named earlier in the location
+  // ("Richards Middle School, Fraser" is Richards, not a place called "Fraser").
+  let best = null, bestScore = 0, bestPos = Infinity;
   (venues || []).forEach(v => {
     const words = placeWords(v.name);
     const matches = words.length && (words.every(w => where.has(w)) || squashed.includes(words.join('')));
-    if (matches && words.length > bestScore) { best = v; bestScore = words.length; }
+    if (!matches) return;
+    const pos = Math.min(...words.map(w => { const i = whereWords.indexOf(w); return i < 0 ? Infinity : i; }));
+    if (words.length > bestScore || (words.length === bestScore && pos < bestPos)) { best = v; bestScore = words.length; bestPos = pos; }
   });
   return best;
 }
