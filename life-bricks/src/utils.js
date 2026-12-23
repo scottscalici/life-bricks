@@ -38,7 +38,7 @@ export function fetchGoogle() {
   return fetchWithKey('/api/google');
 }
 
-// { ciclo, dia, status, note, classes: [{section, start, end}], meetings: [{start, end, label, student, block, notes}] }
+// { ciclo, dia, status, note, classes: [{section, start, end}], meetings: [{start, end, type, label}] }
 export async function fetchSchoolDay(date) {
   const res = await fetchWithKey(`/api/school?date=${date}`);
   const body = await res.text();

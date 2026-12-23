@@ -5,7 +5,9 @@
 //   config/class_schedule           { blocks: [{ section: "1B", start, end }] }
 //   schedule_overrides/{date}       { blocks: [...] }  one-day bell schedule changes
 //                                   (optional: skipped if Firebase won't share it)
-//   bookings (where date == ...)    meetings from the spanish-school scheduler
+//   booking_slots (where date == ...)  meeting times and types from the spanish-school
+//                                   scheduler. Who booked and their notes live in
+//                                   `bookings`, which only the signed-in teacher can read.
 // Classes are the sections whose trailing letter matches the day's cycle, plus
 // your own prep/lunch/gym blocks from schedule.js.
 import { MY_SCHEDULE } from './schedule.js';
@@ -44,16 +46,20 @@ async function getDoc(path, env, { optional = false } = {}) {
   return fields((await res.json()).fields);
 }
 
-async function bookingsOn(date, env) {
+// The rest of the school day still shows if meetings can't be read.
+async function meetingsOn(date, env) {
   const res = await fetch(withKey(`${BASE}:runQuery`, env), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ structuredQuery: {
-      from: [{ collectionId: 'bookings' }],
+      from: [{ collectionId: 'booking_slots' }],
       where: { fieldFilter: { field: { fieldPath: 'date' }, op: 'EQUAL', value: { stringValue: date } } }
     } })
   });
-  if (!res.ok) throw new Error(`Firestore bookings (${res.status})`);
+  if (!res.ok) {
+    console.error(`Firestore booking_slots (${res.status})`);
+    return [];
+  }
   return (await res.json()).filter(r => r.document).map(r => fields(r.document.fields));
 }
 
@@ -67,11 +73,11 @@ const hhmm = mins => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String
 const sectionKey = b => (b.section || '').trim().toUpperCase();
 
 export async function schoolDay(date, env) {
-  const [year, schedule, override, bookings] = await Promise.all([
+  const [year, schedule, override, slots] = await Promise.all([
     getDoc(`config/${academicYearDoc(date)}`, env),
     getDoc('config/class_schedule', env),
     getDoc(`schedule_overrides/${date}`, env, { optional: true }),
-    bookingsOn(date, env)
+    meetingsOn(date, env)
   ]);
   const day = (year?.map || []).find(d => d.fecha === date) || null;
   const ciclo = day && (day.status || 'school') === 'school' && day.ciclo ? String(day.ciclo).toUpperCase() : null;
@@ -89,12 +95,11 @@ export async function schoolDay(date, env) {
   const classes = [...spanish, ...mine.map(b => ({ section: sectionKey(b), start: b.start, end: b.end, label: b.label, kind: b.kind }))]
     .sort((a, b) => a.start.localeCompare(b.start));
 
-  const meetings = bookings
-    .filter(b => b.status !== 'cancelled' && Number.isFinite(b.startMins) && Number.isFinite(b.endMins))
+  const meetings = slots
+    .filter(b => Number.isFinite(b.startMins) && Number.isFinite(b.endMins))
     .map(b => ({
       start: hhmm(b.startMins), end: hhmm(b.endMins),
-      type: b.meetingType || '', label: MEETING_LABELS[b.meetingType] || b.meetingType || 'Meeting',
-      student: b.studentEmail || '', block: b.blockLabel || '', notes: b.notes || ''
+      type: b.meetingType || '', label: MEETING_LABELS[b.meetingType] || b.meetingType || 'Meeting'
     }))
     .sort((a, b) => a.start.localeCompare(b.start));
 

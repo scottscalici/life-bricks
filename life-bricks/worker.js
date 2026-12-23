@@ -11,8 +11,8 @@
 // Several calendars can be listed, separated by spaces or commas.
 //
 // /api/school?date=YYYY-MM-DD returns that day's A/B cycle, class periods and
-// meetings from the Sitio de Español Firebase project (see school.js). Meetings
-// include student emails, so it needs the same passphrase.
+// meetings from the Sitio de Español Firebase project (see school.js).
+// It needs the same passphrase.
 import { schoolDay } from './school.js';
 
 function text(body, status, type = 'text/plain') {

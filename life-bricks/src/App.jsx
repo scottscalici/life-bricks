@@ -383,9 +383,8 @@ allMainEvents.forEach((evt, i) => {
   // Meetings are ordinary bricks, so they nest inside the period they fall in.
   (schoolDay?.meetings || []).forEach((m, i) => groupedItems.push({
     groupStart: m.start, groupEnd: m.end,
-    blocks: [{ blockType: 'meeting', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}${m.student ? ` · ${m.student.split('@')[0]}` : ''}`, color: 'purple',
-      notes: [m.block && `Block: ${m.block}`, m.student, m.notes].filter(Boolean).join(' · '),
-      details: `${m.label}\n${format12Hour(m.start)} – ${format12Hour(m.end)}${m.block ? ` (${m.block})` : ''}\n${m.student}${m.notes ? `\n\nNotes: ${m.notes}` : ''}` }]
+    blocks: [{ blockType: 'meeting', id: `meeting-${i}`, start: m.start, end: m.end, label: `🗓️ ${m.label}`, color: 'purple',
+      details: `${m.label}\n${format12Hour(m.start)} – ${format12Hour(m.end)}` }]
   }));
   groupedItems.sort((a, b) => timeToMins(a.groupStart) - timeToMins(b.groupStart));
 
