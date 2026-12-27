@@ -22,7 +22,8 @@
   // block even when it is empty.
   "previews": {},
   // COZI_FEED_URL, GOOGLE_FEED_URL, DASHBOARD_KEY and BOARD_KEY are secrets set in the Cloudflare dashboard
-  // (SENORPLUS_API_KEY is optional, for /api/school's Firestore reads);
+  // (SENORPLUS_API_KEY is optional, for /api/school's Firestore reads,
+  // and so is LOQUESEA_TOKEN, only needed if the loquesea repo is private);
   // keep them on each deploy. The VITE_* values are build variables there.
   "keep_vars": true
 }
