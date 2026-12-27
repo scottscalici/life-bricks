@@ -6,6 +6,9 @@
   "name": "life-bricks",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
+  // Build the app as part of every deploy and preview, so dist/ always exists
+  // even when Cloudflare's own build command is blank.
+  "build": { "command": "([ -d node_modules ] || npm ci) && npm run build" },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
