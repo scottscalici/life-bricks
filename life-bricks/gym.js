@@ -1,9 +1,10 @@
 // Team Sports plans from the PE site's Firebase project (gym-class-hub).
-// Each class is one document that also holds rosters and grades, so this asks
-// Firestore for the calendar field only. Nothing about students is ever loaded.
+// Reads pe_public, the student-safe copy the PE site saves for its public pages
+// (pe_classes is admin-only). It has each day's unit and activity, but not goals
+// or lesson steps. Asks for the calendar field only, so rosters aren't loaded.
 import { fields } from './school.js';
 
-const BASE = 'https://firestore.googleapis.com/v1/projects/gym-class-hub/databases/(default)/documents/pe_classes';
+const BASE = 'https://firestore.googleapis.com/v1/projects/gym-class-hub/databases/(default)/documents/pe_public';
 export const GYM_SECTIONS = ['3A', '3B'];
 
 // The planner fills every new day with these steps; they aren't a real plan.
