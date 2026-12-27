@@ -24,7 +24,7 @@ export function gymPlan(day) {
 export async function gymPlans() {
   const entries = await Promise.all(GYM_SECTIONS.map(async id => {
     const res = await fetch(`${BASE}/${id}?mask.fieldPaths=masterCalendar`);
-    if (!res.ok) throw new Error(`PE site ${id} (${res.status})`);
+    if (!res.ok) throw Object.assign(new Error('PE site'), { status: res.status });
     const calendar = fields((await res.json()).fields).masterCalendar || [];
     return [id, new Map(calendar.filter(d => d?.ciclo === id.slice(-1)).map(d => [d.fecha, gymPlan(d)]))];
   }));

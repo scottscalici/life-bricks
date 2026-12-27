@@ -7,6 +7,7 @@
 import { readFeed, eventsOn } from './src/calendar.js';
 import { schoolDay, meetingsBetween } from './school.js';
 import { gymPlans, GYM_SECTIONS } from './gym.js';
+import { dinners } from './meals.js';
 
 const ZONE = 'America/Detroit';
 const MAX_DAYS = 14;
@@ -14,7 +15,7 @@ const MAX_DAYS = 14;
 const TOOL = {
   name: 'get_days',
   title: 'Get days',
-  description: 'Family calendar events (Cozi and Google) and the A/B school day, class times, meetings and Team Sports plans for up to 14 days in a row. Times are 24-hour Michigan time.',
+  description: 'Family calendar events (Cozi and Google) and the A/B school day, class times, meetings, Team Sports plans and planned dinners for up to 14 days in a row. Times are 24-hour Michigan time.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -73,11 +74,13 @@ export async function getDays(args, env, urls) {
   if (!urls.google.length) problems.push('Google Calendar is not set up');
 
   const shared = new Map();
-  const [cozi, google, slots, gym] = await Promise.all([
+  const why = e => (e?.status ? ` (${e.status})` : '');
+  const [cozi, google, slots, gym, meals] = await Promise.all([
     loadCalendar(urls.cozi, 'Cozi', problems),
     loadCalendar(urls.google, 'Google', problems),
     meetingsBetween(start, dates[count - 1], env).catch(() => { problems.push('Meetings did not load'); return []; }),
-    gymPlans().catch(() => { problems.push('Team Sports plans did not load'); return {}; })
+    gymPlans().catch(e => { problems.push(`Team Sports plans did not load${why(e)}`); return {}; }),
+    dinners(env).catch(e => { problems.push(`Meal plan did not load${why(e)}`); return null; })
   ]);
   const slotsFor = date => slots.filter(s => s.date === date);
 
@@ -98,7 +101,7 @@ export async function getDays(args, env, urls) {
     catch { if (!problems.includes('School calendar did not load')) problems.push('School calendar did not load'); }
     const plans = {};
     for (const id of GYM_SECTIONS) { const p = gym[id]?.get(date); if (p) plans[id] = p; }
-    return { date, school, events, plans };
+    return { date, school, events, plans, dinners: meals ? meals.get(date) || [] : null };
   }));
   return { days, problems };
 }
