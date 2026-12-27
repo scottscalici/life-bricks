@@ -1,5 +1,5 @@
 // Cloudflare Worker for Life Bricks. The built app (dist/) is served as-is;
-// only /api/cozi, /api/google and /api/school run code.
+// only /api/* and /mcp/* run code.
 //
 // /api/cozi returns the family Cozi calendar. Its private link lives in the
 // COZI_FEED_URL secret, never in the repo. Anyone holding the link can read the
@@ -13,7 +13,10 @@
 // /api/school?date=YYYY-MM-DD returns that day's A/B cycle, class periods and
 // meetings from the Sitio de Español Firebase project (see school.js).
 // It needs the same passphrase.
+//
+// /mcp/<BOARD_KEY> is a read-only connector for Claude (see mcp.js).
 import { schoolDay } from './school.js';
+import { handleMcp } from './mcp.js';
 
 function text(body, status, type = 'text/plain') {
   return new Response(body, { status, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } });
@@ -85,6 +88,13 @@ export default {
     if (pathname === '/api/cozi') return handleFeed(request, env, 'COZI_FEED_URL', 'Cozi');
     if (pathname === '/api/google') return handleFeed(request, env, 'GOOGLE_FEED_URL', 'Google Calendar');
     if (pathname === '/api/school') return handleSchool(request, env);
+    if (pathname.startsWith('/mcp/')) {
+      const key = pathname.slice(5).replace(/\/$/, '');
+      if (!env.BOARD_KEY || env.BOARD_KEY.length < 24 || !sameKey(key, env.BOARD_KEY)) return text('Not found', 404);
+      return handleMcp(request, env, { cozi: feedUrls(env.COZI_FEED_URL), google: feedUrls(env.GOOGLE_FEED_URL) });
+    }
+    // Claude looks here for a sign-in page; there isn't one.
+    if (pathname.startsWith('/mcp') || pathname.startsWith('/.well-known/')) return text('Not found', 404);
     return env.ASSETS.fetch(request);
   }
 };

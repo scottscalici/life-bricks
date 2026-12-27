@@ -48,12 +48,17 @@ async function getDoc(path, env, { optional = false } = {}) {
 
 // The rest of the school day still shows if meetings can't be read.
 async function meetingsOn(date, env) {
+  return meetingsBetween(date, date, env);
+}
+
+export async function meetingsBetween(first, last, env) {
   const res = await fetch(withKey(`${BASE}:runQuery`, env), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ structuredQuery: {
       from: [{ collectionId: 'booking_slots' }],
-      where: { fieldFilter: { field: { fieldPath: 'date' }, op: 'EQUAL', value: { stringValue: date } } }
+      where: { compositeFilter: { op: 'AND', filters: [['GREATER_THAN_OR_EQUAL', first], ['LESS_THAN_OR_EQUAL', last]].map(([op, day]) => (
+        { fieldFilter: { field: { fieldPath: 'date' }, op, value: { stringValue: day } } })) } }
     } })
   });
   if (!res.ok) {
@@ -72,12 +77,18 @@ export function academicYearDoc(date) {
 const hhmm = mins => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 const sectionKey = b => (b.section || '').trim().toUpperCase();
 
-export async function schoolDay(date, env) {
+// `shared` (a Map) lets several dates reuse the two config reads; `slotsFor`
+// supplies meetings already loaded for a range of dates.
+export async function schoolDay(date, env, { shared = new Map(), slotsFor = null } = {}) {
+  const once = path => {
+    if (!shared.has(path)) shared.set(path, getDoc(path, env));
+    return shared.get(path);
+  };
   const [year, schedule, override, slots] = await Promise.all([
-    getDoc(`config/${academicYearDoc(date)}`, env),
-    getDoc('config/class_schedule', env),
+    once(`config/${academicYearDoc(date)}`),
+    once('config/class_schedule'),
     getDoc(`schedule_overrides/${date}`, env, { optional: true }),
-    meetingsOn(date, env)
+    slotsFor ? slotsFor(date) : meetingsOn(date, env)
   ]);
   const day = (year?.map || []).find(d => d.fecha === date) || null;
   const ciclo = day && (day.status || 'school') === 'school' && day.ciclo ? String(day.ciclo).toUpperCase() : null;

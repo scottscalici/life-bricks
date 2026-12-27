@@ -6,16 +6,22 @@
   "name": "life-bricks",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
+  // Build the app as part of every deploy and preview, so dist/ always exists
+  // even when Cloudflare's own build command is blank.
+  "build": { "command": "([ -d node_modules ] || npm ci) && npm run build" },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     // Send /api/* to worker.js even when the request looks like a page visit.
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/.well-known/*"]
   },
   "workers_dev": true,
   "preview_urls": true,
-  // COZI_FEED_URL, GOOGLE_FEED_URL and DASHBOARD_KEY are secrets set in the Cloudflare dashboard
+  // Cloudflare builds other branches with "wrangler preview", which needs this
+  // block even when it is empty.
+  "previews": {},
+  // COZI_FEED_URL, GOOGLE_FEED_URL, DASHBOARD_KEY and BOARD_KEY are secrets set in the Cloudflare dashboard
   // (SENORPLUS_API_KEY is optional, for /api/school's Firestore reads);
   // keep them on each deploy. The VITE_* values are build variables there.
   "keep_vars": true
