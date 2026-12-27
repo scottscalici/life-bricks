@@ -29,7 +29,7 @@ function fromFirestore(v) {
   if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFirestore);
   return null;
 }
-function fields(f = {}) {
+export function fields(f = {}) {
   return Object.fromEntries(Object.entries(f).map(([k, v]) => [k, fromFirestore(v)]));
 }
 
