@@ -6,6 +6,7 @@
 // BOARD_KEY secret in Cloudflare shuts the old address off.
 import { readFeed, eventsOn } from './src/calendar.js';
 import { schoolDay, meetingsBetween } from './school.js';
+import { gymPlans, GYM_SECTIONS } from './gym.js';
 
 const ZONE = 'America/Detroit';
 const MAX_DAYS = 14;
@@ -13,7 +14,7 @@ const MAX_DAYS = 14;
 const TOOL = {
   name: 'get_days',
   title: 'Get days',
-  description: 'Family calendar events (Cozi and Google) and the A/B school day, class times and meetings for up to 14 days in a row. Times are 24-hour Michigan time.',
+  description: 'Family calendar events (Cozi and Google) and the A/B school day, class times, meetings and Team Sports plans for up to 14 days in a row. Times are 24-hour Michigan time.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -72,10 +73,11 @@ export async function getDays(args, env, urls) {
   if (!urls.google.length) problems.push('Google Calendar is not set up');
 
   const shared = new Map();
-  const [cozi, google, slots] = await Promise.all([
+  const [cozi, google, slots, gym] = await Promise.all([
     loadCalendar(urls.cozi, 'Cozi', problems),
     loadCalendar(urls.google, 'Google', problems),
-    meetingsBetween(start, dates[count - 1], env).catch(() => { problems.push('Meetings did not load'); return []; })
+    meetingsBetween(start, dates[count - 1], env).catch(() => { problems.push('Meetings did not load'); return []; }),
+    gymPlans().catch(() => { problems.push('Team Sports plans did not load'); return {}; })
   ]);
   const slotsFor = date => slots.filter(s => s.date === date);
 
@@ -94,7 +96,9 @@ export async function getDays(args, env, urls) {
     let school = null;
     try { school = await schoolDay(date, env, { shared, slotsFor }); }
     catch { if (!problems.includes('School calendar did not load')) problems.push('School calendar did not load'); }
-    return { date, school, events };
+    const plans = {};
+    for (const id of GYM_SECTIONS) { const p = gym[id]?.get(date); if (p) plans[id] = p; }
+    return { date, school, events, plans };
   }));
   return { days, problems };
 }
